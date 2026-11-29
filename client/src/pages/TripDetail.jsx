@@ -49,8 +49,10 @@ export default function TripDetail({ user, onUserChange }) {
 
   // Live updates: reload when a seat changes hands, the driver cancels, or the socket comes back after a sleep.
   const [live, setLive] = useState('');
+  // Ask to watch again once the rider joins: the server only lets people on the trip watch it.
+  const joined = !!trip?.joined;
+  useEffect(() => watchTrip(id), [id, joined]);
   useEffect(() => {
-    const stopWatching = watchTrip(id);
     const stopListening = onEvent((e) => {
       if (e.channel === 'trip' && e.tripId !== id) return;
       if (e.channel === 'trip' || e.channel === 'reconnected') {
@@ -59,7 +61,7 @@ export default function TripDetail({ user, onUserChange }) {
         if (text) setLive(text);
       }
     });
-    return () => { stopWatching(); stopListening(); };
+    return stopListening;
   }, [id]);
 
   if (trip === undefined) return <p>Loading…</p>;

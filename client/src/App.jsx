@@ -9,6 +9,7 @@ import MyTrips from './pages/MyTrips.jsx';
 import DriverDashboard from './pages/DriverDashboard.jsx';
 import Profile from './pages/Profile.jsx';
 import LiveNotices from './components/LiveNotices.jsx';
+import { disconnect } from './lib/realtime.js';
 import Groups from './pages/Groups.jsx';
 import GroupDetail from './pages/GroupDetail.jsx';
 
@@ -23,7 +24,8 @@ export default function App() {
 
   useEffect(() => { api.me().then((d) => setUser(d.user)).catch(() => setUser(null)); }, []);
 
-  async function signOut() { await api.signOut(); setUser(null); navigate('/'); }
+  // Close the live socket too, so the next person on this device doesn't get this person's notices.
+  async function signOut() { await api.signOut(); disconnect(); setUser(null); navigate('/'); }
 
   if (user === undefined) return <main className="shell"><p>Loading…</p></main>;
 
