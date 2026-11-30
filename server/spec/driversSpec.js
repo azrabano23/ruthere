@@ -2,7 +2,7 @@ import { validateApplication, cleanApplication, isAdmin, adminEmails } from '../
 import { createStore } from '../src/db/store.js';
 
 describe('driver application rules', () => {
-  const good = { carMakeModel: 'Honda Civic', carColor: 'blue', licensePlate: 'abc 123', seatsAvailable: 3 };
+  const good = { carMakeModel: 'Honda Civic', carColor: 'blue', licensePlate: 'abc 123', seatsAvailable: 3, licenseConfirmed:true, insuranceConfirmed:true };
   it('accepts a valid application and normalizes the plate', () => {
     expect(validateApplication(good)).toEqual([]);
     expect(cleanApplication(good).licensePlate).toBe('ABC 123');
