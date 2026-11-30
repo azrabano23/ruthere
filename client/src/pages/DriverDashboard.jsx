@@ -12,11 +12,13 @@ const fmt = (date) =>
   });
 
 export default function DriverDashboard() {
+  const [earnings,setEarnings] = useState(null);
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    api.earnings().then(d=>setEarnings(d.earningsCents)).catch(e=>setError(e.message));
     api.myTrips()
       .then(setTrips)
       .catch((err) => setError(err.message))
@@ -45,6 +47,7 @@ export default function DriverDashboard() {
 
     try {
       await api.cancelTrip(id);
+      setEarnings((await api.earnings()).earningsCents);
       setTrips((previous) =>
         previous.filter((trip) => trip.id !== id)
       );
@@ -113,6 +116,7 @@ export default function DriverDashboard() {
       {error && <p className="error">{error}</p>}
 
       <div className="row">
+        <div className="card"><h2>{earnings === null ? "—" : `$${(earnings/100).toFixed(2)}`}</h2><p>Confirmed earnings</p></div>
         <div className="card">
           <h2>{upcoming.length}</h2>
           <p>Upcoming trips</p>
