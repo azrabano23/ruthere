@@ -16,6 +16,8 @@ export function cleanApplication(input = {}) {
     carColor: String(input.carColor ?? '').trim(),
     licensePlate: String(input.licensePlate ?? '').trim().toUpperCase(),
     seatsAvailable: Number(input.seatsAvailable),
+    licenseConfirmed: input.licenseConfirmed === true,
+    insuranceConfirmed: input.insuranceConfirmed === true,
   };
 }
 
@@ -27,5 +29,7 @@ export function validateApplication(input) {
   if (a.carColor.length < 3 || a.carColor.length > 30) errors.push('Enter your car color');
   if (!/^[A-Z0-9 -]{2,12}$/.test(a.licensePlate)) errors.push('Enter a valid license plate');
   if (!Number.isInteger(a.seatsAvailable) || a.seatsAvailable < 1 || a.seatsAvailable > 7) errors.push('Seats must be a whole number from 1 to 7');
+  if (!a.licenseConfirmed) errors.push("Confirm a valid driver license");
+  if (!a.insuranceConfirmed) errors.push("Confirm valid car insurance");
   return errors;
 }
