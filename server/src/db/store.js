@@ -1,6 +1,7 @@
 // Store abstraction: Postgres when DATABASE_URL is set, in-memory otherwise.
 import crypto from 'node:crypto';
 import { decideReservation } from '../lib/reservations.js';
+import { applySchema } from './migrate.js';
 
 import {
   decideJoinGroup,
@@ -211,14 +212,18 @@ async function pgStore(connectionString) {
   // instead of hanging the request forever.
   const pool = new pg.Pool({ connectionString, ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false }, connectionTimeoutMillis: 5000 });
   pool.on('error', (err) => console.error('[db] idle client error', err.message));
-  pool.query('select 1').then(
-    () => console.log('[db] connected'),
-    (err) => {
-      const detail = err.message || (err.errors ?? []).map((e) => e.message).join('; ');
-      console.error(`[db] cannot reach the database: ${detail}`);
-      if (/ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|timeout/i.test(detail)) console.error('[db] hint: on Supabase use the "Session pooler" connection string (IPv4), not the direct one; Render has no IPv6.');
-    },
-  );
+  // Connect, then bring the schema up to date before serving requests, so code that needs a
+  // newer column never runs against an older table. A database we can't reach is logged and
+  // the server still starts; /health reports it.
+  try {
+    await pool.query('select 1');
+    console.log('[db] connected');
+    await applySchema(pool);
+  } catch (err) {
+    const detail = err.message || (err.errors ?? []).map((e) => e.message).join('; ');
+    console.error(`[db] cannot reach the database: ${detail}`);
+    if (/ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|timeout/i.test(detail)) console.error('[db] hint: on Supabase use the "Session pooler" connection string (IPv4), not the direct one; Render has no IPv6.');
+  }
   const userRow = (r) => r && { id: r.id, email: r.email, displayName: r.display_name, paymentHandle: r.payment_handle, isDriverApproved: r.is_driver_approved, emergencyContactName: r.emergency_contact_name, emergencyContactPhone: r.emergency_contact_phone, emergencyContactEmail: r.emergency_contact_email ?? null, suspendedUntil: r.suspended_until ? new Date(r.suspended_until).toISOString() : null, createdAt: r.created_at };
   const iso = (d) => (d ? new Date(d).toISOString() : null);
   const strikeRow = (r) => r && { id: r.id, userId: r.user_id, tripId: r.trip_id, reason: r.reason, createdAt: iso(r.created_at) };
