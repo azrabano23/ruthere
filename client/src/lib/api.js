@@ -34,6 +34,7 @@ export const api = {
   signOut: () => call('/auth/signout', { method: 'POST' }),
   pickupSpots: () => call('/pickup-spots'),
   trips: () => call('/trips'),
+  searchTrips: (query) => call(`/trips/search?${new URLSearchParams(query)}`),
   postTrip: (trip) => call('/trips', { method: 'POST', body: trip }),
   trip: (id) => call(`/trips/${id}`),
   myTrips: () => call('/trips/mine'),

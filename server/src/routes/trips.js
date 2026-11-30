@@ -6,9 +6,42 @@ import { RESERVATION_MESSAGES } from '../lib/reservations.js';
 import { hideBlocked, isSuspended, suspendedMessage } from '../lib/trust.js';
 import { hiddenIdsFor, recordLeave } from './trust.js';
 import { publish } from '../lib/events.js';
+import { findMatches } from '../lib/matching.js';
 
 export function tripsRouter(store) {
   const r = Router();
+
+  // Search is registered before /:id so "search" is never treated as a trip ID.
+  r.get('/search', requireUser(store), async (req, res, next) => {
+    try {
+      const coordinates = ['originLat', 'originLng', 'destLat', 'destLng'];
+      const values = coordinates.map((key) => {
+        const value = req.query[key];
+        return typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+      });
+      const [originLat, originLng, destLat, destLng] = values;
+      const departsAt = req.query.departsAt;
+      const now = Date.now();
+      if (values.some((n) => !Number.isFinite(n)) ||
+          Math.abs(originLat) > 90 || Math.abs(destLat) > 90 ||
+          Math.abs(originLng) > 180 || Math.abs(destLng) > 180 ||
+          typeof departsAt !== 'string' || !Number.isFinite(Date.parse(departsAt)) || Date.parse(departsAt) <= now) {
+        return res.status(400).json({ error: 'Choose valid pickup and destination coordinates and a future departure time.' });
+      }
+      const visible = hideBlocked(await store.trips.listUpcoming(), await hiddenIdsFor(store, req.user.id));
+      const candidates = await Promise.all(visible.map(async (trip) => ({
+        ...trip, reservedCount: await store.reservations.countForTrip(trip.id),
+      })));
+      const matches = findMatches({
+        requesterId: req.user.id, origin: { lat: originLat, lng: originLng },
+        destination: { lat: destLat, lng: destLng }, departsAt,
+      }, candidates, now);
+      res.json(await Promise.all(matches.map(async (trip) => ({
+        ...trip, seatsLeft: Math.max(0, trip.seats - trip.reservedCount),
+        posterName: (await store.users.findById(trip.posterId))?.displayName || 'Rutgers driver',
+      }))));
+    } catch (e) { next(e); }
+  });
 
   // Upcoming trips, soonest first, minus trips from anyone you blocked or who blocked you
   r.get('/', requireUser(store), async (req, res, next) => {

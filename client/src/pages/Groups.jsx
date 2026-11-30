@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { api } from '../lib/api.js';
 
 export default function Groups() {
+  const rideSearch = useLocation().state?.rideSearch;
+  const initialDeparture = rideSearch?.departsAt ? new Date(rideSearch.departsAt) : null;
+  const localDeparture = initialDeparture && Number.isFinite(initialDeparture.getTime())
+    ? new Date(initialDeparture.getTime() - initialDeparture.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '';
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   // Form state
-  const [meetingSpot, setMeetingSpot] = useState('');
-  const [destination, setDestination] = useState('');
-  const [departsAt, setDepartsAt] = useState('');
+  const [meetingSpot, setMeetingSpot] = useState(rideSearch?.origin?.label ?? '');
+  const [destination, setDestination] = useState(rideSearch?.destination?.label ?? '');
+  const [departsAt, setDepartsAt] = useState(localDeparture);
   const [submitting, setSubmitting] = useState(false);
 
   const navigate = useNavigate();
