@@ -10,6 +10,7 @@ import DriverDashboard from './pages/DriverDashboard.jsx';
 import Profile from './pages/Profile.jsx';
 import LiveNotices from './components/LiveNotices.jsx';
 import Groups from './pages/Groups.jsx';
+import FindRide from './pages/FindRide.jsx';
 import GroupDetail from './pages/GroupDetail.jsx';
 
 export default function App() {
@@ -35,6 +36,7 @@ export default function App() {
           <button className="theme-toggle" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '☾' : '☀'}<span>{theme === 'light' ? 'Dark' : 'Light'}</span></button>
           {user ? (<>
             <Link to="/trips">Trips</Link>
+            <Link to="/find">Find a ride</Link>
             <Link to="/groups">Uber Groups</Link>
             <Link to="/my-trips">My trips</Link>
             <Link to="/driver-dashboard">Driver Dashboard</Link>
@@ -49,6 +51,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={user ? <Navigate to="/trips" /> : <SignIn onSignedIn={signedIn} />} />
           <Route path="/trips" element={user ? <Trips /> : <Navigate to="/" />} />
+          <Route path="/find" element={user ? <FindRide /> : <Navigate to="/" />} />
           <Route path="/trips/:id" element={user ? <TripDetail user={user} onUserChange={setUser} /> : <Navigate to="/" />} />
           <Route path="/groups" element={user ? <Groups user={user} /> : <Navigate to="/" />} />
           <Route path="/groups/:id" element={user ? <GroupDetail user={user} /> : <Navigate to="/" />} />
