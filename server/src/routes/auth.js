@@ -1,10 +1,11 @@
 // Sign-in with a one-time code emailed to a Rutgers address, plus the current user's profile.
 import { Router } from 'express';
-import { allowedDomains, isRutgersEmail, generateCode, hashCode, checkCode, signSession, signSocketToken, requireUser, resendWaitSeconds, CODE_TTL_MS } from '../lib/auth.js';
+import { allowedDomains, isRutgersEmail, generateCode, hashCode, checkCode, setSessionCookie, signSocketToken, requireUser, resendWaitSeconds, CODE_TTL_MS } from '../lib/auth.js';
 import { sendCode } from '../lib/email.js';
 import { isEmailish } from '../lib/safety.js';
+import { verifyScarletGoogleCredential } from '../lib/google.js';
 
-export function authRouter(store) {
+export function authRouter(store, { verifyGoogleCredential = verifyScarletGoogleCredential } = {}) {
   const r = Router();
 
   // Step 1: request a six-digit code
@@ -38,8 +39,32 @@ export function authRouter(store) {
       let user = await store.users.findByEmail(email);
       let isNew = false;
       if (!user) { user = await store.users.create({ email }); isNew = true; }
-      const isProduction = process.env.NODE_ENV === 'production';
-      res.cookie('session', signSession(user), { httpOnly: true, sameSite: isProduction ? 'none' : 'lax', secure: isProduction, maxAge: 30 * 24 * 3600 * 1000 });
+      setSessionCookie(res, user);
+      res.json({ user, isNew });
+    } catch (e) { next(e); }
+  });
+
+  // Google ID token: same session cookie and { user, isNew } shape as /verify.
+  r.post('/google', async (req, res, next) => {
+    try {
+      let identity;
+      try {
+        identity = await verifyGoogleCredential(req.body?.credential);
+      } catch (e) {
+        if (e.status) return res.status(e.status).json({ error: e.message });
+        return res.status(401).json({ error: 'Google authentication failed' });
+      }
+      let user = await store.users.findByGoogleSub(identity.googleSub);
+      let isNew = false;
+      if (!user) {
+        user = await store.users.findByEmail(identity.email);
+        if (user) user = await store.users.linkGoogle(user.id, identity.googleSub);
+        else {
+          user = await store.users.create({ email: identity.email, googleSub: identity.googleSub });
+          isNew = true;
+        }
+      }
+      setSessionCookie(res, user);
       res.json({ user, isNew });
     } catch (e) { next(e); }
   });
