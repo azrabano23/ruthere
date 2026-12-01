@@ -64,6 +64,22 @@ describe('live updates', () => {
     ctx = await startServer();
     driver = httpClient(ctx.base); rider = httpClient(ctx.base);
     driverUser = await signIn(ctx.store, driver, 'driver@rutgers.edu');
+    const application = await ctx.store.driverApplications.create(
+  driverUser.id,
+  {
+    carMakeModel: 'Honda Civic',
+    carColor: 'blue',
+    licensePlate: 'ABC123',
+    seatsAvailable: 4,
+    licenseConfirmed: true,
+    insuranceConfirmed: true
+  }
+);
+
+await ctx.store.driverApplications.review(application.id, {
+  status: 'approved',
+  reviewerId: driverUser.id
+});
     riderUser = await signIn(ctx.store, rider, 'rider@rutgers.edu');
     tripId = (await driver('POST', '/trips', { origin: casc, destination: bsc, departsAt: future(), seats: 2, pricePerSeatCents: 600 })).body.id;
   });

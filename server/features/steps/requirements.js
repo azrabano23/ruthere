@@ -1,0 +1,18 @@
+import {Before,After,Given,When,Then} from '@cucumber/cucumber';
+import assert from 'node:assert/strict';
+import {createStore} from '../../src/db/store.js';
+import {createApp} from '../../src/app.js';
+import {signSession} from '../../src/lib/auth.js';
+import {splitFareCents} from '../../src/lib/trips.js';
+Before(async function(){delete process.env.DATABASE_URL;delete process.env.BREVO_API_KEY;process.env.MAX_SEAT_PRICE_CENTS='2000';this.store=await createStore();this.server=createApp(this.store).listen(0);await new Promise(r=>this.server.once('listening',r));this.base=`http://127.0.0.1:${this.server.address().port}`;this.call=async(method,path,body,user)=>{const res=await fetch(this.base+path,{method,headers:{'content-type':'application/json',cookie:user?`session=${signSession(user)}`:''},body:body===undefined?undefined:JSON.stringify(body)});return {status:res.status,body:await res.json()};};this.user=async n=>this.store.users.create({email:`student${n}@rutgers.edu`});});
+After(async function(){await new Promise(r=>this.server.close(r));});
+Given('a signed-in student',async function(){this.student=await this.user(0);});
+Given('an approved driver with {int} passenger seats',async function(seats){this.student=await this.user(0);const a=await this.store.driverApplications.create(this.student.id,{carMakeModel:'Honda Civic',carColor:'blue',licensePlate:'ABC123',seatsAvailable:seats,licenseConfirmed:true,insuranceConfirmed:true});await this.store.driverApplications.review(a.id,{status:'approved',reviewerId:this.student.id});this.student=await this.store.users.findById(this.student.id);});
+When('an outsider requests a sign-in code',async function(){this.response=await this.call('POST','/auth/request-code',{email:'outside@gmail.com'});});
+When('the student posts a trip with {int} seats at {int} cents',async function(seats,pricePerSeatCents){this.response=await this.call('POST','/trips',{origin:{label:'College Ave',lat:40.5,lng:-74.45},destination:{label:'Busch',lat:40.52,lng:-74.46},departsAt:new Date(Date.now()+3600000).toISOString(),seats,pricePerSeatCents},this.student);this.trip=this.response.body;});
+Then('the response status is {int}',function(status){assert.equal(this.response.status,status,JSON.stringify(this.response.body));});
+Then('splitting {int} cents among {int} riders gives each {int} cents',function(total,n,share){assert.deepEqual(splitFareCents(total,n),Array(n).fill(share));});
+When('five students attempt to share a group of four',async function(){const leader=await this.user(0);const created=await this.call('POST','/groups',{meetingSpot:'College Ave',destination:'Busch',departsAt:new Date(Date.now()+3600000).toISOString(),maxCapacity:4},leader);assert.equal(created.status,201);for(let i=1;i<=4;i++){this.response=await this.call('POST',`/groups/${created.body.id}/join`,{},await this.user(i));if(i<4)assert.equal(this.response.status,201);}});
+When('a rider reserves and marks the seat paid',async function(){this.rider=await this.user(1);assert.equal((await this.call('POST',`/trips/${this.trip.id}/request`,{},this.rider)).status,201);assert.equal((await this.call('POST',`/trips/${this.trip.id}/payment`,{},this.rider)).status,200);});
+When('the driver confirms receipt',async function(){assert.equal((await this.call('POST',`/trips/${this.trip.id}/payment`,{riderId:this.rider.id},this.student)).status,200);});
+Then('driver earnings are {int} cents',async function(cents){const r=await this.call('GET','/trips/earnings',undefined,this.student);assert.equal(r.status,200);assert.equal(r.body.earningsCents,cents);});

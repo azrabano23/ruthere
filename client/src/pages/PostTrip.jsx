@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import PlaceInput from '../components/PlaceInput.jsx';
@@ -42,6 +42,9 @@ export default function PostTrip() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const [approval,setApproval] = useState(null);
+  const [approvalError,setApprovalError] = useState('');
+  useEffect(() => { api.driverStatus().then(data => { setApproval(data); if(data.application) { const a=data.application; setVehicle(v=>({...v,capacity:a.seatsAvailable,make:a.carMakeModel,color:a.carColor,plate:a.licensePlate})); setSeats(s=>Math.min(s,a.seatsAvailable)); } }).catch(e=>setApprovalError(e.message)); }, []);
   function updateVehicle(field, value) {
     setVehicle((current) => ({ ...current, [field]: value }));
 
@@ -108,6 +111,9 @@ export default function PostTrip() {
     }
   }
 
+  if (approvalError) return <p role="alert">{approvalError}</p>;
+  if (!approval) return <p>Checking driver approval…</p>;
+  if (!approval.isDriverApproved || approval.application?.status !== 'approved') return <section><h1>Driver approval required</h1><Link to="/driver-apply">Apply to drive or check your status</Link></section>;
   return (
     <section className="driver-page">
       <header className="driver-heading">
@@ -212,7 +218,7 @@ export default function PostTrip() {
                     updateVehicle('capacity', Number(e.target.value))
                   }
                 >
-                  {[1, 2, 3, 4, 5, 6, 7].map((number) => (
+                  {Array.from({length:approval.application.seatsAvailable},(_,i)=>i+1).map((number) => (
                     <option key={number} value={number}>
                       {number} passenger{number > 1 ? 's' : ''}
                     </option>

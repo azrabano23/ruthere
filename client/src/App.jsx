@@ -6,6 +6,7 @@ import PostTrip from './pages/PostTrip.jsx';
 import Trips from './pages/Trips.jsx';
 import TripDetail from './pages/TripDetail.jsx';
 import MyTrips from './pages/MyTrips.jsx';
+import DriverApply from './pages/DriverApply.jsx';
 import DriverDashboard from './pages/DriverDashboard.jsx';
 import Profile from './pages/Profile.jsx';
 import LiveNotices from './components/LiveNotices.jsx';
@@ -40,6 +41,7 @@ export default function App() {
             <Link to="/groups">Uber Groups</Link>
             <Link to="/my-trips">My trips</Link>
             <Link to="/driver-dashboard">Driver Dashboard</Link>
+            <Link to="/driver-apply">Driver application</Link>
             <Link to="/post">Post a trip</Link>
             <Link to="/profile">Profile</Link>
             <button className="linkish" onClick={signOut}>Sign out ({user.email.split('@')[0]})</button>
@@ -58,6 +60,7 @@ export default function App() {
           <Route path="/my-trips" element={user ? <MyTrips /> : <Navigate to="/" />} />
           <Route path="/profile" element={user ? <Profile user={user} onUserChange={setUser} /> : <Navigate to="/" />} />
           <Route path="/driver-dashboard" element={user ? <DriverDashboard /> : <Navigate to="/" />} />
+          <Route path="/driver-apply" element={user ? <DriverApply /> : <Navigate to="/" />} />
           <Route path="/post" element={user ? <PostTrip /> : <Navigate to="/" />} />
         </Routes>
       </main>

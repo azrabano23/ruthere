@@ -15,6 +15,9 @@ export function validateTrip(input, now = Date.now()) {
   else if (t - now < MIN_LEAD_MS) errors.push('Departure must be at least 10 minutes from now');
   else if (t - now > MAX_LEAD_MS) errors.push('Departure must be within two weeks');
   if (!Number.isInteger(seats) || seats < 1 || seats > MAX_SEATS) errors.push(`Seats must be a whole number from 1 to ${MAX_SEATS}`);
+  const price = input?.pricePerSeatCents;
+  const cap = Number(process.env.MAX_SEAT_PRICE_CENTS ?? 2000);
+  if (price != null && (!Number.isSafeInteger(price) || price < 0 || price > cap)) errors.push('Price per seat exceeds the allowed cap or is invalid');
   return errors;
 }
 

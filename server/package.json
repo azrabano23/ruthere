@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --watch --env-file=.env src/index.js",
     "start": "node src/index.js",
-    "test": "jasmine --config=spec/support/jasmine.json"
+    "test": "jasmine --config=spec/support/jasmine.json",
+    "test:acceptance": "cucumber-js --import features/steps/*.js"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "jasmine": "^5.5.0",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "@cucumber/cucumber": "^11.3.0"
   }
 }

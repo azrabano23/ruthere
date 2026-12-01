@@ -86,6 +86,7 @@ describe('API: trips and seats', () => {
     ctx = await startServer();
     driver = client(ctx.base); rider1 = client(ctx.base); rider2 = client(ctx.base);
     await signIn(ctx.store, driver, 'driver@rutgers.edu');
+    { const u = await ctx.store.users.findByEmail('driver@rutgers.edu'); const a = await ctx.store.driverApplications.create(u.id, {carMakeModel:'Honda Civic',carColor:'blue',licensePlate:'ABC123',seatsAvailable:7,licenseConfirmed:true,insuranceConfirmed:true}); await ctx.store.driverApplications.review(a.id,{status:'approved',reviewerId:u.id}); }
     await signIn(ctx.store, rider1, 'r1@rutgers.edu');
     await signIn(ctx.store, rider2, 'r2@rutgers.edu');
   });
@@ -191,7 +192,9 @@ describe('API: trust and safety', () => {
     [rider, driver, other, admin] = [client(ctx.base), client(ctx.base), client(ctx.base), client(ctx.base)];
     await signIn(ctx.store, rider, 'rider@rutgers.edu');
     await signIn(ctx.store, driver, 'driver@rutgers.edu');
+    { const u = await ctx.store.users.findByEmail('driver@rutgers.edu'); const a = await ctx.store.driverApplications.create(u.id, {carMakeModel:'Honda Civic',carColor:'blue',licensePlate:'ABC123',seatsAvailable:7,licenseConfirmed:true,insuranceConfirmed:true}); await ctx.store.driverApplications.review(a.id,{status:'approved',reviewerId:u.id}); }
     await signIn(ctx.store, other, 'other@rutgers.edu');
+    { const u = await ctx.store.users.findByEmail('other@rutgers.edu'); const a = await ctx.store.driverApplications.create(u.id, {carMakeModel:'Honda Civic',carColor:'blue',licensePlate:'ABC123',seatsAvailable:7,licenseConfirmed:true,insuranceConfirmed:true}); await ctx.store.driverApplications.review(a.id,{status:'approved',reviewerId:u.id}); }
     await signIn(ctx.store, admin, 'boss@rutgers.edu');
     await driver('PATCH', '/auth/me', { displayName: 'Dee' });
   });

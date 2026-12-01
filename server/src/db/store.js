@@ -19,6 +19,7 @@ export async function createStore() {
 function memoryStore() {
   const users = new Map(), codes = new Map(), trips = new Map(), reservations = new Map(); // tripId -> Set(riderId)
   const driverApps = new Map();
+  const payments = new Map();
   const strikes = [], reports = new Map(), blocks = new Set(); // blocks holds "blockerId:blockedId"
   const uberGroups = new Map(), uberGroupMembers = new Map();
   return {
@@ -54,9 +55,9 @@ function memoryStore() {
     },
     async ping() { return true; },
     driverApplications: {
-      async create(userId, { carMakeModel, carColor, licensePlate, seatsAvailable }) {
+      async create(userId, { carMakeModel, carColor, licensePlate, seatsAvailable, licenseConfirmed = false, insuranceConfirmed = false }) {
         if ([...driverApps.values()].some((a) => a.userId === userId && a.status === 'pending')) throw Object.assign(new Error('Already pending'), { code: 'ALREADY_PENDING' });
-        const a = { id: crypto.randomUUID(), userId, carMakeModel, carColor, licensePlate, seatsAvailable, status: 'pending', reviewedBy: null, reviewedAt: null, reviewNote: null, createdAt: new Date().toISOString() };
+        const a = { id: crypto.randomUUID(), userId, carMakeModel, carColor, licensePlate, seatsAvailable, licenseConfirmed, insuranceConfirmed, status: 'pending', reviewedBy: null, reviewedAt: null, reviewNote: null, createdAt: new Date().toISOString() };
         driverApps.set(a.id, a); return { ...a };
       },
       async findById(id) { const a = driverApps.get(id); return a ? { ...a } : null; },
@@ -81,7 +82,10 @@ function memoryStore() {
         if (verdict.ok) { set.add(riderId); reservations.set(tripId, set); }
         return verdict;
       },
-      async release(tripId, riderId) { return reservations.get(tripId)?.delete(riderId) ?? false; },
+      async release(tripId, riderId) { payments.delete(`${tripId}:${riderId}`); return reservations.get(tripId)?.delete(riderId) ?? false; },
+      async paymentStatus(tripId, riderId) { return payments.get(`${tripId}:${riderId}`) ?? 'unpaid'; },
+      async markPayment(tripId, riderId, from, to) { const key = `${tripId}:${riderId}`; if (!reservations.get(tripId)?.has(riderId) || (payments.get(key) ?? 'unpaid') !== from) return false; payments.set(key, to); return true; },
+      async earnings(posterId) { let total = 0; for (const trip of trips.values()) if (trip.posterId === posterId) for (const rider of reservations.get(trip.id) ?? []) if (payments.get(`${trip.id}:${rider}`) === 'received') total += trip.pricePerSeatCents ?? 0; return total; },
       async countForTrip(tripId) { return reservations.get(tripId)?.size ?? 0; },
       async has(tripId, riderId) { return reservations.get(tripId)?.has(riderId) ?? false; },
       async listRiders(tripId) { return [...(reservations.get(tripId) ?? [])]; },
@@ -106,7 +110,104 @@ function memoryStore() {
       async findById(id) { return trips.get(id) ?? null; },
       async listUpcoming() { const now = Date.now(); return [...trips.values()].filter((t) => Date.parse(t.departsAt) > now).sort((a, b) => Date.parse(a.departsAt) - Date.parse(b.departsAt)); },
       async listByPoster(posterId) { return [...trips.values()].filter((t) => t.posterId === posterId).sort((a, b) => Date.parse(a.departsAt) - Date.parse(b.departsAt)); },
-      async delete(id) { return trips.delete(id); },
+      async delete(id) { for (const rider of reservations.get(id) ?? []) payments.delete(`${id}:${rider}`); reservations.delete(id); return trips.delete(id); },
+    },
+    groups: {
+      async create({ creatorId, meetingSpot, destination, departsAt, maxCapacity = 4 }) {
+        const now = new Date().toISOString();
+        const group = {
+          id: crypto.randomUUID(),
+          creatorId,
+          meetingSpot: meetingSpot.trim(),
+          destination: destination.trim(),
+          departureTime: departsAt,
+          maxCapacity,
+          status: 'open',
+          createdAt: now,
+        };
+        uberGroups.set(group.id, group);
+        uberGroupMembers.set(group.id, [{ userId: creatorId, role: 'leader', joinedAt: now }]);
+        return this.findById(group.id);
+      },
+
+      async findById(id) {
+        const g = uberGroups.get(id);
+        if (!g) return null;
+        const rawMembers = uberGroupMembers.get(id) ?? [];
+        const members = rawMembers.map((m) => {
+          const u = users.get(m.userId);
+          return {
+            userId: m.userId,
+            email: u?.email ?? null,
+            displayName: u?.displayName ?? null,
+            role: m.role,
+            joinedAt: m.joinedAt,
+          };
+        });
+        return { ...g, members };
+      },
+
+      async listActive() {
+        const out = [];
+        for (const g of uberGroups.values()) {
+          if (g.status === 'open' || g.status === 'locked') {
+            out.push(await this.findById(g.id));
+          }
+        }
+        return out.sort((a, b) => Date.parse(a.departureTime) - Date.parse(b.departureTime));
+      },
+
+      async join(groupId, userId) {
+        const group = uberGroups.get(groupId) ?? null;
+        const members = uberGroupMembers.get(groupId) ?? [];
+        const verdict = decideJoinGroup({
+          group,
+          userId,
+          memberIds: members.map((m) => m.userId),
+        });
+        if (!verdict.ok) return verdict;
+
+        members.push({ userId, role: 'member', joinedAt: new Date().toISOString() });
+        uberGroupMembers.set(groupId, members);
+        if (verdict.willAutoLock) group.status = 'locked';
+        return { ok: true, group: await this.findById(groupId) };
+      },
+
+      async leave(groupId, userId) {
+        const group = uberGroups.get(groupId) ?? null;
+        const members = uberGroupMembers.get(groupId) ?? [];
+        const verdict = decideLeaveGroup({ group, userId, members });
+        if (!verdict.ok) return verdict;
+
+        const remaining = members.filter((m) => m.userId !== userId);
+        if (verdict.nextLeaderId) {
+          const next = remaining.find((m) => m.userId === verdict.nextLeaderId);
+          if (next) next.role = 'leader';
+        }
+        group.status = verdict.nextStatus;
+        uberGroupMembers.set(groupId, remaining);
+        return { ok: true, group: await this.findById(groupId) };
+      },
+
+      async lock(groupId, userId) {
+        const group = uberGroups.get(groupId) ?? null;
+        const members = uberGroupMembers.get(groupId) ?? [];
+        const verdict = decideLockGroup({ group, userId, members });
+        if (!verdict.ok) return verdict;
+
+        group.status = 'locked';
+        return { ok: true, group: await this.findById(groupId) };
+      },
+
+      async updateMeetingSpot(groupId, userId, meetingSpot) {
+        const group = uberGroups.get(groupId) ?? null;
+        const members = uberGroupMembers.get(groupId) ?? [];
+        const verdict = decideUpdateMeetingSpot({ group, userId, members, meetingSpot });
+        if (!verdict.ok) return verdict;
+
+        group.meetingSpot = meetingSpot.trim();
+        return { ok: true, group: await this.findById(groupId) };
+      },
     },
     groups: {
       async create({ creatorId, meetingSpot, destination, departsAt, maxCapacity = 4 }) {
@@ -230,7 +331,7 @@ async function pgStore(connectionString) {
   const iso = (d) => (d ? new Date(d).toISOString() : null);
   const strikeRow = (r) => r && { id: r.id, userId: r.user_id, tripId: r.trip_id, reason: r.reason, createdAt: iso(r.created_at) };
   const reportRow = (r) => r && { id: r.id, reporterId: r.reporter_id, reportedId: r.reported_id, tripId: r.trip_id, reason: r.reason, details: r.details, status: r.status, reviewedBy: r.reviewed_by, reviewedAt: iso(r.reviewed_at), createdAt: iso(r.created_at) };
-  const appRow = (r) => r && { id: r.id, userId: r.user_id, carMakeModel: r.car_make_model, carColor: r.car_color, licensePlate: r.license_plate, seatsAvailable: r.seats_available, status: r.status, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at, reviewNote: r.review_note, createdAt: r.created_at };
+  const appRow = (r) => r && { id: r.id, userId: r.user_id, carMakeModel: r.car_make_model, carColor: r.car_color, licensePlate: r.license_plate, seatsAvailable: r.seats_available, licenseConfirmed: r.license_confirmed, insuranceConfirmed: r.insurance_confirmed, status: r.status, reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at, reviewNote: r.review_note, createdAt: r.created_at };
   const tripRow = (r) => r && ({
     id: r.id, posterId: r.poster_id,
     origin: { label: r.origin_label, lat: r.origin_lat, lng: r.origin_lng },
@@ -277,11 +378,11 @@ async function pgStore(connectionString) {
       },
     },
     driverApplications: {
-      async create(userId, { carMakeModel, carColor, licensePlate, seatsAvailable }) {
+      async create(userId, { carMakeModel, carColor, licensePlate, seatsAvailable, licenseConfirmed = false, insuranceConfirmed = false }) {
         try {
           return appRow((await pool.query(
-            'insert into driver_applications(user_id,car_make_model,car_color,license_plate,seats_available) values($1,$2,$3,$4,$5) returning *',
-            [userId, carMakeModel, carColor, licensePlate, seatsAvailable])).rows[0]);
+            'insert into driver_applications(user_id,car_make_model,car_color,license_plate,seats_available,license_confirmed,insurance_confirmed) values($1,$2,$3,$4,$5,$6,$7) returning *',
+            [userId, carMakeModel, carColor, licensePlate, seatsAvailable, licenseConfirmed, insuranceConfirmed])).rows[0]);
         } catch (e) {
           if (e.code === '23505') throw Object.assign(new Error('Already pending'), { code: 'ALREADY_PENDING' }); // one pending per user (unique index)
           throw e;
@@ -329,6 +430,9 @@ async function pgStore(connectionString) {
           throw e;
         } finally { client.release(); }
       },
+      async paymentStatus(tripId, riderId) { return (await pool.query('select payment_status from seat_reservations where trip_id=$1 and rider_id=$2', [tripId,riderId])).rows[0]?.payment_status ?? 'unpaid'; },
+      async markPayment(tripId, riderId, from, to) { return (await pool.query('update seat_reservations set payment_status=$4 where trip_id=$1 and rider_id=$2 and payment_status=$3', [tripId,riderId,from,to])).rowCount > 0; },
+      async earnings(posterId) { return Number((await pool.query("select coalesce(sum(t.price_per_seat_cents),0) as total from trips t join seat_reservations s on s.trip_id=t.id where t.poster_id=$1 and s.payment_status='received'", [posterId])).rows[0].total); },
       async release(tripId, riderId) { return (await pool.query('delete from seat_reservations where trip_id=$1 and rider_id=$2', [tripId, riderId])).rowCount > 0; },
       async countForTrip(tripId) { return Number((await pool.query('select count(*)::int as n from seat_reservations where trip_id=$1', [tripId])).rows[0].n); },
       async has(tripId, riderId) { return (await pool.query('select 1 from seat_reservations where trip_id=$1 and rider_id=$2', [tripId, riderId])).rowCount > 0; },

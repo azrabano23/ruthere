@@ -48,10 +48,13 @@ export function tripsRouter(store) {
     try { res.json(hideBlocked(await store.trips.listUpcoming(), await hiddenIdsFor(store, req.user.id))); } catch (e) { next(e); }
   });
 
-  // Post a trip (midterm scope: any signed-in student can post; driver approval comes with matching phase)
+  // Post a trip: approved drivers only, within approved passenger capacity.
   r.post('/', requireUser(store), async (req, res, next) => {
     try {
+      const application = await store.driverApplications.latestForUser(req.user.id);
+      if (!req.user.isDriverApproved || application?.status !== 'approved') return res.status(403).json({ error: 'Apply and get approved before posting a trip' });
       const errors = validateTrip(req.body);
+      if (req.body.seats > application.seatsAvailable) errors.push(`Your approved car has only ${application.seatsAvailable} passenger seats`);
       if (errors.length) return res.status(400).json({ errors });
       const { origin, destination, departsAt, seats, pricePerSeatCents = null, notes = '' } = req.body;
       const trip = await store.trips.create({
@@ -67,6 +70,22 @@ export function tripsRouter(store) {
     try { res.json(await store.trips.listByPoster(req.user.id)); } catch (e) { next(e); }
   });
 
+  r.get('/earnings', requireUser(store), async (req,res,next) => {
+    try { res.json({ earningsCents: await store.reservations.earnings(req.user.id) }); } catch(e) { next(e); }
+  });
+  r.post('/:id/payment', requireUser(store), async (req,res,next) => {
+    try {
+      const trip = await store.trips.findById(req.params.id);
+      if (!trip) return res.status(404).json({error:'Trip not found'});
+      const driver = trip.posterId === req.user.id;
+      const riderId = driver ? req.body.riderId : req.user.id;
+      if (!riderId || !(await store.reservations.has(trip.id,riderId))) return res.status(403).json({error:'Reservation required'});
+      if (!trip.pricePerSeatCents) return res.status(400).json({error:'No fixed fare for this seat'});
+      const from = driver ? 'paid' : 'unpaid', to = driver ? 'received' : 'paid';
+      if (!(await store.reservations.markPayment(trip.id,riderId,from,to))) return res.status(409).json({error:'Payment is not in the required state'});
+      res.json({paymentStatus:to});
+    } catch(e) { next(e); }
+  });
   r.get('/:id', requireUser(store), async (req, res, next) => {
     try {
       const trip = await store.trips.findById(req.params.id);
@@ -86,7 +105,7 @@ export function tripsRouter(store) {
             id, displayName: (id === trip.posterId ? poster : await store.users.findById(id))?.displayName || 'A Rutgers student', role: id === trip.posterId ? 'driver' : 'rider',
           })))
         : [];
-      res.json({ ...trip, posterName: poster?.displayName ?? null, seatsLeft: trip.seats - riderIds.length, joined, people });
+      res.json({ ...trip, posterName: poster?.displayName ?? null, seatsLeft: trip.seats - riderIds.length, joined, people, paymentStatus: joined ? await store.reservations.paymentStatus(trip.id, req.user.id) : null, seatPayments: trip.posterId === req.user.id ? await Promise.all(riderIds.map(async id => ({ riderId:id, status:await store.reservations.paymentStatus(trip.id,id), name:(await store.users.findById(id))?.displayName || "Rider" }))) : [] });
     } catch (e) { next(e); }
   });
 

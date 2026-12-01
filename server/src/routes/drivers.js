@@ -41,6 +41,8 @@ export function driversRouter(store) {
   const review = (status) => async (req, res, next) => {
     try {
       const note = req.body?.note ? String(req.body.note).slice(0, 500) : null;
+      const candidate = await store.driverApplications.findById(req.params.id);
+      if (status === 'approved' && candidate?.status === 'pending' && (!candidate.licenseConfirmed || !candidate.insuranceConfirmed)) return res.status(400).json({error:'License and insurance confirmations required'});
       const application = await store.driverApplications.review(req.params.id, { status, reviewerId: req.user.id, note });
       if (application) return res.json({ application });
       const existing = await store.driverApplications.findById(req.params.id);
