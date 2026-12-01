@@ -53,6 +53,16 @@ export function signSession(user) {
   return jwt.sign({ sub: user.id, email: user.email }, process.env.SESSION_SECRET ?? 'dev-secret', { expiresIn: '30d' });
 }
 
+/** Cookie flags shared by email-code verify and Google sign-in. */
+export function sessionCookieOptions() {
+  const isProduction = process.env.NODE_ENV === 'production';
+  return { httpOnly: true, sameSite: isProduction ? 'none' : 'lax', secure: isProduction, maxAge: 30 * 24 * 3600 * 1000 };
+}
+
+export function setSessionCookie(res, user) {
+  res.cookie('session', signSession(user), sessionCookieOptions());
+}
+
 export const SOCKET_TOKEN_TTL = '5m';
 
 /** Short-lived token the browser hands to the live-update socket (the session cookie can't reach Render directly). */

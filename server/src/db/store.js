@@ -93,7 +93,9 @@ function memoryStore() {
     users: {
       async findById(id) { return users.get(id) ?? null; },
       async findByEmail(email) { return [...users.values()].find((u) => u.email === email) ?? null; },
-      async create({ email }) { const u = { id: crypto.randomUUID(), email, displayName: null, paymentHandle: null, isDriverApproved: false, emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null, suspendedUntil: null, createdAt: new Date().toISOString() }; users.set(u.id, u); return u; },
+      async findByGoogleSub(googleSub) { return [...users.values()].find((u) => u.googleSub === googleSub) ?? null; },
+      async create({ email, googleSub = null }) { const u = { id: crypto.randomUUID(), email, displayName: null, paymentHandle: null, isDriverApproved: false, emergencyContactName: null, emergencyContactPhone: null, emergencyContactEmail: null, suspendedUntil: null, googleSub: googleSub ?? null, createdAt: new Date().toISOString() }; users.set(u.id, u); return u; },
+      async linkGoogle(id, googleSub) { const u = users.get(id); if (!u) return null; users.set(id, { ...u, googleSub }); return users.get(id); },
       async update(id, patch) { const u = { ...users.get(id) }; for (const k of ['displayName', 'paymentHandle', 'emergencyContactName', 'emergencyContactPhone', 'emergencyContactEmail']) if (patch[k] !== undefined) u[k] = patch[k]; users.set(id, u); return u; },
       async setSuspendedUntil(id, until) { const u = users.get(id); if (!u) return null; users.set(id, { ...u, suspendedUntil: until }); return users.get(id); },
     },
@@ -325,7 +327,7 @@ async function pgStore(connectionString) {
     console.error(`[db] cannot reach the database: ${detail}`);
     if (/ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|timeout/i.test(detail)) console.error('[db] hint: on Supabase use the "Session pooler" connection string (IPv4), not the direct one; Render has no IPv6.');
   }
-  const userRow = (r) => r && { id: r.id, email: r.email, displayName: r.display_name, paymentHandle: r.payment_handle, isDriverApproved: r.is_driver_approved, emergencyContactName: r.emergency_contact_name, emergencyContactPhone: r.emergency_contact_phone, emergencyContactEmail: r.emergency_contact_email ?? null, suspendedUntil: r.suspended_until ? new Date(r.suspended_until).toISOString() : null, createdAt: r.created_at };
+  const userRow = (r) => r && { id: r.id, email: r.email, displayName: r.display_name, paymentHandle: r.payment_handle, isDriverApproved: r.is_driver_approved, emergencyContactName: r.emergency_contact_name, emergencyContactPhone: r.emergency_contact_phone, emergencyContactEmail: r.emergency_contact_email ?? null, suspendedUntil: r.suspended_until ? new Date(r.suspended_until).toISOString() : null, googleSub: r.google_sub ?? null, createdAt: r.created_at };
   const iso = (d) => (d ? new Date(d).toISOString() : null);
   const strikeRow = (r) => r && { id: r.id, userId: r.user_id, tripId: r.trip_id, reason: r.reason, createdAt: iso(r.created_at) };
   const reportRow = (r) => r && { id: r.id, reporterId: r.reporter_id, reportedId: r.reported_id, tripId: r.trip_id, reason: r.reason, details: r.details, status: r.status, reviewedBy: r.reviewed_by, reviewedAt: iso(r.reviewed_at), createdAt: iso(r.created_at) };
@@ -439,7 +441,9 @@ async function pgStore(connectionString) {
     users: {
       async findById(id) { return userRow((await pool.query('select * from users where id=$1', [id])).rows[0]); },
       async findByEmail(email) { return userRow((await pool.query('select * from users where email=$1', [email])).rows[0]); },
-      async create({ email }) { return userRow((await pool.query('insert into users(email) values($1) returning *', [email])).rows[0]); },
+      async findByGoogleSub(googleSub) { return userRow((await pool.query('select * from users where google_sub=$1', [googleSub])).rows[0]); },
+      async create({ email, googleSub = null }) { return userRow((await pool.query('insert into users(email, google_sub) values($1,$2) returning *', [email, googleSub ?? null])).rows[0]); },
+      async linkGoogle(id, googleSub) { return userRow((await pool.query('update users set google_sub=$2 where id=$1 returning *', [id, googleSub])).rows[0]); },
       async update(id, { displayName, paymentHandle, emergencyContactName, emergencyContactPhone, emergencyContactEmail }) {
         return userRow((await pool.query(
           'update users set display_name=coalesce($2,display_name), payment_handle=coalesce($3,payment_handle), emergency_contact_name=coalesce($4,emergency_contact_name), emergency_contact_phone=coalesce($5,emergency_contact_phone), emergency_contact_email=coalesce($6,emergency_contact_email) where id=$1 returning *',

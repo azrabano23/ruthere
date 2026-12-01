@@ -13,6 +13,10 @@ describe('schema applied on startup', () => {
     expect(statements).toContain('alter table users add column if not exists emergency_contact_email text');
   });
 
+  it('includes google_sub so Google sign-in can link an existing email-code account', () => {
+    expect(statements).toContain('alter table users add column if not exists google_sub text');
+  });
+
   // The server runs every statement on each start, so each one must be safe to run again.
   // A plain "create table" or "add column" here would fail on every boot after the first.
   it('only contains statements that are safe to run again', () => {

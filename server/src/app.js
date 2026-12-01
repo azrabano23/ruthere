@@ -18,7 +18,7 @@ export function describeError(err) {
   return inner.length ? inner.join('; ') : 'Server error';
 }
 
-export function createApp(store) {
+export function createApp(store, deps = {}) {
   const app = express();
     app.use((req, _res, next) => {
     req.url = req.url.replace(/^\/api(?=\/|\?|$)/, '') || '/';
@@ -39,7 +39,7 @@ export function createApp(store) {
     res.status(db === 'ok' ? 200 : 503).json({ ok: db === 'ok', store: store.kind, db });
   });
 
-  app.use('/auth', authRouter(store));
+  app.use('/auth', authRouter(store, deps));
   app.use('/trips', tripsRouter(store));
   app.use('/groups', groupsRouter(store));
   app.use('/pickup-spots', pickupSpotsRouter());

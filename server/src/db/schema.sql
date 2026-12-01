@@ -65,6 +65,8 @@ create index if not exists driver_applications_status on driver_applications(sta
 -- on a live database adds the new columns without touching existing rows.
 alter table users add column if not exists emergency_contact_email text;
 alter table users add column if not exists suspended_until timestamptz;
+alter table users add column if not exists google_sub text;
+create unique index if not exists users_google_sub on users(google_sub) where google_sub is not null;
 
 -- One row per late cancellation (leaving less than an hour before departure).
 create table if not exists strikes (
