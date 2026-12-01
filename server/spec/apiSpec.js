@@ -184,8 +184,19 @@ describe('API: health and error messages', () => {
 describe('API: trust and safety', () => {
   let ctx, rider, driver, other, admin;
   const soon = (min) => new Date(Date.now() + min * 60_000).toISOString();
-  const post = (http, min) => http('POST', '/trips', { origin: casc, destination: bsc, departsAt: soon(min), seats: 3 });
+const post = async (http, min) => {
+  const response = await http('POST', '/trips', {
+    origin: casc,
+    destination: bsc,
+    departsAt: soon(min),
+    seats: 3,
+    pricePerSeatCents: 350,
+  });
 
+  expect(response.status).toBe(201);
+
+  return response;
+};
   beforeAll(async () => {
     process.env.ADMIN_EMAILS = 'boss@rutgers.edu';
     ctx = await startServer();

@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { decideReservation } from '../lib/reservations.js';
 import { applySchema } from './migrate.js';
+import { changeGroupPayment } from '../lib/groupPayments.js';
 
 import {
   decideJoinGroup,
@@ -20,6 +21,7 @@ function memoryStore() {
   const users = new Map(), codes = new Map(), trips = new Map(), reservations = new Map(); // tripId -> Set(riderId)
   const driverApps = new Map();
   const payments = new Map();
+  const feePayments = new Map();
   const strikes = [], reports = new Map(), blocks = new Set(); // blocks holds "blockerId:blockedId"
   const uberGroups = new Map(), uberGroupMembers = new Map();
   return {
@@ -82,7 +84,25 @@ function memoryStore() {
         if (verdict.ok) { set.add(riderId); reservations.set(tripId, set); }
         return verdict;
       },
-      async release(tripId, riderId) { payments.delete(`${tripId}:${riderId}`); return reservations.get(tripId)?.delete(riderId) ?? false; },
+      async feeStatus(tripId, riderId) {
+  return feePayments.get(`${tripId}:${riderId}`) ?? 'unpaid';
+},
+
+async reportFee(tripId, riderId) {
+  if (!reservations.get(tripId)?.has(riderId)) {
+    return false;
+  }
+
+  feePayments.set(`${tripId}:${riderId}`, 'reported');
+  return true;
+},
+
+async release(tripId, riderId) {
+  feePayments.delete(`${tripId}:${riderId}`);
+  payments.delete(`${tripId}:${riderId}`);
+
+  return reservations.get(tripId)?.delete(riderId) ?? false;
+},
       async paymentStatus(tripId, riderId) { return payments.get(`${tripId}:${riderId}`) ?? 'unpaid'; },
       async markPayment(tripId, riderId, from, to) { const key = `${tripId}:${riderId}`; if (!reservations.get(tripId)?.has(riderId) || (payments.get(key) ?? 'unpaid') !== from) return false; payments.set(key, to); return true; },
       async earnings(posterId) { let total = 0; for (const trip of trips.values()) if (trip.posterId === posterId) for (const rider of reservations.get(trip.id) ?? []) if (payments.get(`${trip.id}:${rider}`) === 'received') total += trip.pricePerSeatCents ?? 0; return total; },
@@ -113,6 +133,23 @@ function memoryStore() {
       async delete(id) { for (const rider of reservations.get(id) ?? []) payments.delete(`${id}:${rider}`); reservations.delete(id); return trips.delete(id); },
     },
     groups: {
+      async changePayment(groupId, userId, action, body) {
+  const group = uberGroups.get(groupId);
+
+  const result = changeGroupPayment(
+    group,
+    uberGroupMembers.get(groupId) ?? [],
+    userId,
+    action,
+    body
+  );
+
+  if (result.ok) {
+    group.payment = result.payment;
+  }
+
+  return result;
+},
       async create({ creatorId, meetingSpot, destination, departsAt, maxCapacity = 4 }) {
         const now = new Date().toISOString();
         const group = {
@@ -176,6 +213,12 @@ function memoryStore() {
       async leave(groupId, userId) {
         const group = uberGroups.get(groupId) ?? null;
         const members = uberGroupMembers.get(groupId) ?? [];
+        if (group?.payment) {
+  return {
+    ok: false,
+    reason: 'fare_finalized'
+  };
+}
         const verdict = decideLeaveGroup({ group, userId, members });
         if (!verdict.ok) return verdict;
 
@@ -251,6 +294,7 @@ async function pgStore(connectionString) {
     status: r.status,
     createdAt: r.created_at,
     members: r.members ?? [],
+    payment: r.payment ?? null,
   });
   return {
     kind: 'postgres',
@@ -333,6 +377,23 @@ async function pgStore(connectionString) {
           throw e;
         } finally { client.release(); }
       },
+      async feeStatus(tripId, riderId) {
+  const result = await pool.query(
+    'select service_fee_status from seat_reservations where trip_id=$1 and rider_id=$2',
+    [tripId, riderId]
+  );
+
+  return result.rows[0]?.service_fee_status ?? 'unpaid';
+},
+
+async reportFee(tripId, riderId) {
+  const result = await pool.query(
+    "update seat_reservations set service_fee_status='reported' where trip_id=$1 and rider_id=$2",
+    [tripId, riderId]
+  );
+
+  return result.rowCount > 0;
+},
       async paymentStatus(tripId, riderId) { return (await pool.query('select payment_status from seat_reservations where trip_id=$1 and rider_id=$2', [tripId,riderId])).rows[0]?.payment_status ?? 'unpaid'; },
       async markPayment(tripId, riderId, from, to) { return (await pool.query('update seat_reservations set payment_status=$4 where trip_id=$1 and rider_id=$2 and payment_status=$3', [tripId,riderId,from,to])).rowCount > 0; },
       async earnings(posterId) { return Number((await pool.query("select coalesce(sum(t.price_per_seat_cents),0) as total from trips t join seat_reservations s on s.trip_id=t.id where t.poster_id=$1 and s.payment_status='received'", [posterId])).rows[0].total); },
@@ -376,6 +437,55 @@ async function pgStore(connectionString) {
       async delete(id) { return (await pool.query('delete from trips where id=$1', [id])).rowCount > 0; },
     },
     groups: {
+      async changePayment(groupId, userId, action, body) {
+  const client = await pool.connect();
+
+  try {
+    await client.query('begin');
+
+    const group = groupRow(
+      (
+        await client.query(
+          'select * from uber_groups where id=$1 for update',
+          [groupId]
+        )
+      ).rows[0]
+    );
+
+    const members = (
+      await client.query(
+        'select user_id as "userId", role from uber_group_members where group_id=$1',
+        [groupId]
+      )
+    ).rows;
+
+    const result = changeGroupPayment(
+      group,
+      members,
+      userId,
+      action,
+      body
+    );
+
+    if (result.ok) {
+      await client.query(
+        'update uber_groups set payment=$2::jsonb where id=$1',
+        [groupId, JSON.stringify(result.payment)]
+      );
+    }
+
+    await client.query('commit');
+
+    return result;
+
+  } catch (e) {
+    await client.query('rollback');
+    throw e;
+
+  } finally {
+    client.release();
+  }
+},
       async create({ creatorId, meetingSpot, destination, departsAt, maxCapacity = 4 }) {
         const client = await pool.connect();
         try {
@@ -492,10 +602,18 @@ async function pgStore(connectionString) {
           const g = groupRow((await client.query('select * from uber_groups where id=$1 for update', [groupId])).rows[0]);
           const memberRows = (await client.query(
             `select user_id as "userId", role, joined_at as "joinedAt"
-             from uber_group_members where group_id=$1 order by joined_at asc`,
+            from uber_group_members where group_id=$1 order by joined_at asc`,
             [groupId]
           )).rows;
 
+          if (g?.payment) {
+  await client.query('rollback');
+
+  return {
+    ok: false,
+    reason: 'fare_finalized'
+  };
+}
           const verdict = decideLeaveGroup({ group: g, userId, members: memberRows });
           if (!verdict.ok) {
             await client.query('rollback');

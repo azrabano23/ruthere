@@ -124,3 +124,17 @@ CREATE TABLE IF NOT EXISTS uber_group_members (
 alter table driver_applications add column if not exists license_confirmed boolean not null default false;
 alter table driver_applications add column if not exists insurance_confirmed boolean not null default false;
 alter table seat_reservations add column if not exists payment_status text not null default 'unpaid' check (payment_status in ('unpaid','paid','received'));
+
+-- RUThere group fare splitting and payments
+
+alter table uber_groups
+add column if not exists payment jsonb;
+
+alter table seat_reservations
+add column if not exists service_fee_status
+text not null default 'unpaid';
+
+alter table seat_reservations
+add column if not exists payment_status
+text not null default 'unpaid'
+check (payment_status in ('unpaid', 'paid', 'received'));
