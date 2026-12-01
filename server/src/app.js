@@ -4,9 +4,12 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { authRouter } from './routes/auth.js';
 import { tripsRouter } from './routes/trips.js';
+import { groupsRouter } from './routes/groups.js';
 import { pickupSpotsRouter } from './routes/pickupSpots.js';
 import { safetyRouter } from './routes/safety.js';
 import { driversRouter } from './routes/drivers.js';
+import { trustRouter } from './routes/trust.js';
+import { isAllowedOrigin } from './lib/origins.js';
 
 /** A readable message for any error, including Node's AggregateError (empty message, details in .errors). */
 export function describeError(err) {
@@ -21,14 +24,6 @@ export function createApp(store) {
     req.url = req.url.replace(/^\/api(?=\/|\?|$)/, '') || '/';
     next();
   });
-
-  // Who may call the API from a browser: anything in CLIENT_ORIGIN (comma separated),
-  // our Vercel deployments, and the local dev server. Cookies need credentials: true.
-  const listed = (process.env.CLIENT_ORIGIN ?? '').split(',').map((o) => o.trim()).filter(Boolean);
-  const isAllowedOrigin = (origin) =>
-    listed.includes(origin) ||
-    /^https:\/\/ruthere[a-z0-9-]*\.vercel\.app$/.test(origin) ||
-    (process.env.NODE_ENV !== 'production' && /^http:\/\/localhost:\d+$/.test(origin));
 
   app.use(cors({
     origin: (origin, cb) => cb(null, !origin || isAllowedOrigin(origin)),
@@ -46,9 +41,11 @@ export function createApp(store) {
 
   app.use('/auth', authRouter(store));
   app.use('/trips', tripsRouter(store));
+  app.use('/groups', groupsRouter(store));
   app.use('/pickup-spots', pickupSpotsRouter());
   app.use('/safety', safetyRouter(store));
   app.use('/drivers', driversRouter(store));
+  app.use('/trust', trustRouter(store));
 
   app.use((err, _req, res, _next) => {
     console.error(err);
