@@ -168,16 +168,17 @@ function TripDetailContent({ id, user, onUserChange }) {
       }
     });
 
-    const stopWatching = watchTrip(id);
-
     reloadTrip();
 
     return () => {
       active = false;
-      stopWatching();
       stopListening();
     };
   }, [id]);
+
+  // Ask to watch again once the rider joins: the server only lets people on the trip watch it.
+  const joined = !!trip?.joined;
+  useEffect(() => watchTrip(id), [id, joined]);
 
   // Show a permanent cancellation message.
   if (cancelled) {

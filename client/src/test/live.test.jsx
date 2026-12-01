@@ -1,4 +1,5 @@
 import { render, screen, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { vi } from 'vitest';
 import TripDetail from '../pages/TripDetail.jsx';
@@ -40,6 +41,15 @@ describe('live updates on the trip page', () => {
     await push({ channel: 'trip', type: 'seat_taken', tripId: 't1', seatsLeft: 1, by: 'Zen' });
     expect(await screen.findByText('1 of 2')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Zen took a seat. 1 left.');
+  });
+
+  it('asks to watch again after the rider joins, since the server refuses non-members', async () => {
+    api.trip.mockResolvedValueOnce(trip).mockResolvedValue({ ...trip, joined: true, seatsLeft: 1 });
+    api.requestSeat.mockResolvedValue({ ok: true, seatsLeft: 1 });
+    renderDetail();
+    await userEvent.click(await screen.findByRole('button', { name: /request a seat/i }));
+    await screen.findByText(/you have a seat/i);
+    expect(watchTrip).toHaveBeenCalledTimes(2);
   });
 
   it('ignores events for other trips', async () => {
