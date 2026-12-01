@@ -1,7 +1,45 @@
-// Shared Uber Groups: list, detail, create, join, leave, lock, and update meeting spot.
+
 import { Router } from 'express';
 import { requireUser } from '../lib/auth.js';
 import { validateGroup, GROUP_MESSAGES } from '../lib/groups.js';
+import { venmoLink } from '../lib/groupPayments.js';
+
+async function viewGroup(store, group, userId) {
+  const { payment, ...rest } = group;
+
+  if (
+    !payment ||
+    !group.members.some(m => m.userId === userId)
+  ) {
+    return rest;
+  }
+
+  const booker = await store.users.findById(
+    payment.bookerId
+  );
+
+  const own = payment.shares.find(
+    m => m.userId === userId
+  );
+
+  return {
+    ...rest,
+    payment,
+
+    fareLink:
+      own && own.userId !== payment.bookerId
+        ? venmoLink(
+            booker?.paymentHandle,
+            own.shareCents
+          )
+        : null,
+
+    feeLink: venmoLink(
+      process.env.RUTHERE_VENMO_HANDLE,
+      payment.serviceFeeCents
+    ),
+  };
+}
 
 const STATUS_BY_REASON = {
   not_found: 404,
@@ -14,44 +52,94 @@ const STATUS_BY_REASON = {
   full: 409,
   not_open: 409,
   invalid_spot: 400,
+  fare_finalized: 409,
+  not_locked: 409,
+  fare_missing: 409,
+  invalid_payment_state: 409,
+  invalid_fare: 400,
 };
 
 function sendVerdictError(res, reason) {
   const status = STATUS_BY_REASON[reason] ?? 400;
-  const error = GROUP_MESSAGES[reason] ?? 'Unable to complete group action';
-  return res.status(status).json({ error, reason });
+
+  const error = ({
+    fare_finalized:
+      'Fare finalized; contact the booker about changes.',
+
+    not_locked:
+      'Lock the group before entering the fare.',
+
+    fare_missing:
+      'Enter the fare first.',
+
+    invalid_payment_state:
+      'Payment action is not allowed.',
+
+    invalid_fare:
+      'Enter a valid fare for 2–4 members.',
+  })[reason] ??
+    GROUP_MESSAGES[reason] ??
+    'Unable to complete group action';
+
+  return res.status(status).json({
+    error,
+    reason,
+  });
 }
 
 export function groupsRouter(store) {
   const r = Router();
 
-  // Active upcoming groups (open or locked), soonest first
-  r.get('/', requireUser(store), async (_req, res, next) => {
+  // List active groups.
+  r.get('/', requireUser(store), async (req, res, next) => {
     try {
-      res.json(await store.groups.listActive());
+      const groups = await store.groups.listActive();
+
+      res.json(
+        groups.map(({ payment, ...group }) => group)
+      );
     } catch (e) {
       next(e);
     }
   });
 
-  // Group detail with full member list
+  // Group details.
   r.get('/:id', requireUser(store), async (req, res, next) => {
     try {
-      const group = await store.groups.findById(req.params.id);
-      if (!group) return res.status(404).json({ error: 'Not found' });
-      res.json(group);
+      const group = await store.groups.findById(
+        req.params.id
+      );
+
+      if (!group) {
+        return res.status(404).json({
+          error: 'Not found',
+        });
+      }
+
+      res.json(
+        await viewGroup(store, group, req.user.id)
+      );
     } catch (e) {
       next(e);
     }
   });
 
-  // Create a new Shared Uber Group (creator becomes leader)
+  // Create group.
   r.post('/', requireUser(store), async (req, res, next) => {
     try {
       const errors = validateGroup(req.body);
-      if (errors.length) return res.status(400).json({ errors });
 
-      const { meetingSpot, destination, departsAt, maxCapacity = 4 } = req.body;
+      if (errors.length) {
+        return res.status(400).json({ errors });
+      }
+
+      const {
+        meetingSpot,
+        destination,
+        departsAt,
+        maxCapacity = 4,
+      } = req.body;
+
       const group = await store.groups.create({
         creatorId: req.user.id,
         meetingSpot,
@@ -59,56 +147,194 @@ export function groupsRouter(store) {
         departsAt: new Date(departsAt).toISOString(),
         maxCapacity,
       });
+
       res.status(201).json(group);
     } catch (e) {
       next(e);
     }
   });
 
-  // Join an open group (auto-locks at maxCapacity)
+  // Join group.
   r.post('/:id/join', requireUser(store), async (req, res, next) => {
     try {
-      const verdict = await store.groups.join(req.params.id, req.user.id);
-      if (!verdict.ok) return sendVerdictError(res, verdict.reason);
-      res.status(201).json({ ok: true, group: verdict.group });
+      const verdict = await store.groups.join(
+        req.params.id,
+        req.user.id
+      );
+
+      if (!verdict.ok) {
+        return sendVerdictError(res, verdict.reason);
+      }
+
+      res.status(201).json({
+        ok: true,
+        group: await viewGroup(
+          store,
+          verdict.group,
+          req.user.id
+        ),
+      });
     } catch (e) {
       next(e);
     }
   });
 
-  // Leave a group (promotes next leader or cancels if empty)
+  // Leave group.
   r.delete('/:id/leave', requireUser(store), async (req, res, next) => {
     try {
-      const verdict = await store.groups.leave(req.params.id, req.user.id);
-      if (!verdict.ok) return sendVerdictError(res, verdict.reason);
-      res.json({ ok: true, group: verdict.group });
+      const verdict = await store.groups.leave(
+        req.params.id,
+        req.user.id
+      );
+
+      if (!verdict.ok) {
+        return sendVerdictError(res, verdict.reason);
+      }
+
+      res.json({
+        ok: true,
+        group: await viewGroup(
+          store,
+          verdict.group,
+          req.user.id
+        ),
+      });
     } catch (e) {
       next(e);
     }
   });
 
-  // Leader locks the group before ordering the Uber
+  // Lock group.
   r.patch('/:id/lock', requireUser(store), async (req, res, next) => {
     try {
-      const verdict = await store.groups.lock(req.params.id, req.user.id);
-      if (!verdict.ok) return sendVerdictError(res, verdict.reason);
-      res.json({ ok: true, group: verdict.group });
+      const verdict = await store.groups.lock(
+        req.params.id,
+        req.user.id
+      );
+
+      if (!verdict.ok) {
+        return sendVerdictError(res, verdict.reason);
+      }
+
+      res.json({
+        ok: true,
+        group: await viewGroup(
+          store,
+          verdict.group,
+          req.user.id
+        ),
+      });
     } catch (e) {
       next(e);
     }
   });
 
-  // Leader updates the meeting spot while the group is still open
+  // Update meeting spot.
   r.patch('/:id/meeting-spot', requireUser(store), async (req, res, next) => {
     try {
       const { meetingSpot } = req.body ?? {};
-      const verdict = await store.groups.updateMeetingSpot(
-        req.params.id,
-        req.user.id,
-        meetingSpot
+
+      const verdict =
+        await store.groups.updateMeetingSpot(
+          req.params.id,
+          req.user.id,
+          meetingSpot
+        );
+
+      if (!verdict.ok) {
+        return sendVerdictError(res, verdict.reason);
+      }
+
+      res.json({
+        ok: true,
+        group: await viewGroup(
+          store,
+          verdict.group,
+          req.user.id
+        ),
+      });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  // Zen: Enter and finalize the actual Uber fare.
+  r.post('/:id/fare', requireUser(store), async (req, res, next) => {
+    try {
+      const verdict =
+        await store.groups.changePayment(
+          req.params.id,
+          req.user.id,
+          'fare',
+          req.body ?? {}
+        );
+
+      if (!verdict.ok) {
+        return sendVerdictError(res, verdict.reason);
+      }
+
+      const group = await store.groups.findById(
+        req.params.id
       );
-      if (!verdict.ok) return sendVerdictError(res, verdict.reason);
-      res.json({ ok: true, group: verdict.group });
+
+      res.json({
+        group: await viewGroup(
+          store,
+          group,
+          req.user.id
+        ),
+      });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  // Zen: Report or confirm group payments.
+  r.post('/:id/payment', requireUser(store), async (req, res, next) => {
+    try {
+      const action = req.body?.action;
+
+      if (
+        action === 'fee' &&
+        !venmoLink(
+          process.env.RUTHERE_VENMO_HANDLE,
+          100
+        )
+      ) {
+        return res.status(400).json({
+          error: 'Service fee collection is not configured',
+        });
+      }
+
+      if (!['paid', 'received', 'fee'].includes(action)) {
+        return res.status(400).json({
+          error: 'Invalid payment action',
+        });
+      }
+
+      const verdict =
+        await store.groups.changePayment(
+          req.params.id,
+          req.user.id,
+          action,
+          req.body
+        );
+
+      if (!verdict.ok) {
+        return sendVerdictError(res, verdict.reason);
+      }
+
+      const group = await store.groups.findById(
+        req.params.id
+      );
+
+      res.json({
+        group: await viewGroup(
+          store,
+          group,
+          req.user.id
+        ),
+      });
     } catch (e) {
       next(e);
     }

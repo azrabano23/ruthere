@@ -219,7 +219,7 @@ export default function Trips() {
                 {t.pricePerSeatCents == null
                   ? 'Split the fare'
                   : `$${(
-                      t.pricePerSeatCents / 100
+                      (t.totalPerRiderCents ?? t.pricePerSeatCents) / 100
                     ).toFixed(2)} / seat`}
               </span>
             </div>

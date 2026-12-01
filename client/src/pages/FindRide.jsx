@@ -59,8 +59,11 @@ export default function FindRide() {
             <div className="meta">
               <time dateTime={trip.departsAt}>{new Date(trip.departsAt).toLocaleString()}</time>
               <span>{trip.seatsLeft} {trip.seatsLeft === 1 ? 'seat' : 'seats'} left</span>
-              <span>{trip.pricePerSeatCents == null ? 'Price not set' : `$${(trip.pricePerSeatCents / 100).toFixed(2)} / seat`}</span>
-            </div>
+<span>
+  {trip.pricePerSeatCents == null
+    ? 'Price not set'
+    : `$${((trip.totalPerRiderCents ?? trip.pricePerSeatCents) / 100).toFixed(2)} / seat`}
+</span>            </div>
             <Link to={`/trips/${trip.id}`}>View trip and request a seat →</Link>
           </li>)}</ul>
         </> : <>

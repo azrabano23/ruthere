@@ -33,6 +33,21 @@ function TripDetailContent({ id, user, onUserChange }) {
   const [live, setLive] = useState('');
   const [cancelled, setCancelled] = useState(false);
   const [loadError, setLoadError] = useState('');
+  async function paymentAction(action) {
+  setBusy(true);
+  setMsg('');
+
+  try {
+    await action();
+    setTrip(await api.trip(id));
+
+  } catch (e) {
+    setMsg(e.message);
+
+  } finally {
+    setBusy(false);
+  }
+}
 
   async function giveUpSeat() {
     if (cancelled || !trip) return;
@@ -262,12 +277,31 @@ function TripDetailContent({ id, user, onUserChange }) {
         <dt>Open seats</dt>
         <dd>{trip.seatsLeft} of {trip.seats}</dd>
 
-        <dt>Price</dt>
-        <dd>
-          {trip.pricePerSeatCents == null
-            ? 'Split the fare evenly'
-            : `$${(trip.pricePerSeatCents / 100).toFixed(2)} per seat`}
-        </dd>
+        <dt>Driver fare</dt>
+
+<dd>
+  {trip.pricePerSeatCents == null
+    ? 'Split the fare evenly'
+    : `$${(trip.pricePerSeatCents / 100).toFixed(2)}`}
+</dd>
+
+{trip.totalPerRiderCents != null && (
+  <>
+    <dt>RUThere service fee</dt>
+
+    <dd>
+      ${(trip.serviceFeeCents / 100).toFixed(2)}
+    </dd>
+
+    <dt>Total per rider</dt>
+
+    <dd>
+      <strong>
+        ${(trip.totalPerRiderCents / 100).toFixed(2)}
+      </strong>
+    </dd>
+  </>
+)}
 
         <dt>Posted by</dt>
         <dd>
@@ -318,6 +352,126 @@ function TripDetailContent({ id, user, onUserChange }) {
           Manage in My trips
         </Link>
       )}
+
+
+{trip.joined &&
+  !mine &&
+  trip.pricePerSeatCents != null && (
+    <section className="card">
+      <h2>Payments</h2>
+
+      <p>
+        Driver fare:
+        {' '}${(trip.pricePerSeatCents / 100).toFixed(2)}
+      </p>
+
+      <p>
+        Payment status:
+        {' '}{trip.paymentStatus ?? 'unpaid'}
+      </p>
+
+      {trip.driverPaymentLink ? (
+        <a
+          className="button"
+          href={trip.driverPaymentLink}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Pay driver via Venmo
+        </a>
+      ) : (
+        <p>
+          Ask the driver for their Venmo handle.
+        </p>
+      )}
+
+      {(trip.paymentStatus ?? 'unpaid') === 'unpaid' && (
+        <button
+          disabled={busy}
+          onClick={() =>
+            paymentAction(() => api.markPayment(id))
+          }
+        >
+          I paid the driver
+        </button>
+      )}
+
+      <hr />
+
+      <h3>RUThere service fee</h3>
+
+      <p>
+        ${(trip.serviceFeeCents / 100).toFixed(2)}
+      </p>
+
+      <p>
+        Status: {trip.feeStatus ?? 'unpaid'}
+      </p>
+
+      {trip.serviceFeeLink ? (
+        <>
+          <a
+            className="button"
+            href={trip.serviceFeeLink}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Pay RUThere via Venmo
+          </a>
+
+          {trip.feeStatus !== 'reported' && (
+            <button
+              disabled={busy}
+              onClick={() =>
+                paymentAction(() =>
+                  api.reportServiceFee(id)
+                )
+              }
+            >
+              I paid the service fee
+            </button>
+          )}
+        </>
+      ) : (
+        <p>
+          Service fee collection is not configured.
+        </p>
+      )}
+
+      <p className="muted">
+        Payments are manually reported and are not
+        automatically verified by Venmo.
+      </p>
+    </section>
+)}
+
+{mine && (trip.seatPayments ?? []).length > 0 && (
+  <section className="card">
+    <h2>Rider payments</h2>
+
+    {trip.seatPayments.map((p) => (
+      <div key={p.riderId}>
+        <p>
+          <strong>{p.name}</strong>
+          {' — '}{p.status}
+        </p>
+
+        {p.status === 'paid' && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              paymentAction(() =>
+                api.markPayment(id, p.riderId)
+              )
+            }
+          >
+            Confirm received
+          </button>
+        )}
+      </div>
+    ))}
+  </section>
+)}
 
       {msg && <p className="muted">{msg}</p>}
 
