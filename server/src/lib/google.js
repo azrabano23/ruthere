@@ -5,7 +5,11 @@ import { allowedDomains, isRutgersEmail } from './auth.js';
 const client = new OAuth2Client();
 const MAX_CREDENTIAL_LENGTH = 10_000;
 
-export async function verifyScarletGoogleCredential(credential, clientId = process.env.GOOGLE_CLIENT_ID) {
+// RUThere's Google OAuth web client ID. It is public (the browser needs it too), so it is safe in code.
+// Used when GOOGLE_CLIENT_ID is not set. An env value, even an empty one, wins over this.
+export const DEFAULT_GOOGLE_CLIENT_ID = '718223446726-r0sagrntjgg2757ap3d72nc994lk1267.apps.googleusercontent.com';
+
+export async function verifyScarletGoogleCredential(credential, clientId = process.env.GOOGLE_CLIENT_ID ?? DEFAULT_GOOGLE_CLIENT_ID) {
   if (!clientId) {
     const err = new Error('Google sign-in is not configured');
     err.status = 500;

@@ -110,8 +110,8 @@ describe('POST /auth/google', () => {
     expect(res.status).toBe(400);
   });
 
-  it('returns 500 when GOOGLE_CLIENT_ID is missing', async () => {
-    delete process.env.GOOGLE_CLIENT_ID;
+  it('returns 500 when GOOGLE_CLIENT_ID is set but empty', async () => {
+    process.env.GOOGLE_CLIENT_ID = '';
     await listen(verifyScarletGoogleCredential);
     const res = await post({ credential: 'fake-google-token' });
     expect(res.status).toBe(500);
