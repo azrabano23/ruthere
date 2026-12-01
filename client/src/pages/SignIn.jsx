@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { startLandingMotion } from '../lib/landingMotion.js';
+import ScarletGoogleSignIn from '../components/ScarletGoogleSignIn.jsx';
 import './Landing.css';
 
 const RESEND_COOLDOWN_S = 30; // matches RESEND_COOLDOWN_MS on the server, which has the final say
@@ -67,11 +68,13 @@ export default function SignIn({ onSignedIn }) {
     catch (err) { waitBeforeResend(err); setError(err.message); }
     finally { setBusy(false); }
   }
+  function finishSignIn({ user, isNew }) {
+    if (isNew) setStep('profile'); else onSignedIn(user);
+  }
   async function verify(e) {
     e.preventDefault(); setError(''); setNotice(''); setBusy(true);
     try {
-      const { user, isNew } = await api.verify(email, code);
-      if (isNew) setStep('profile'); else onSignedIn(user);
+      finishSignIn(await api.verify(email, code));
     } catch (err) {
       setError(err.message);
       // A dead code can't be retried, so end the countdown and point at "Resend code".
@@ -115,10 +118,13 @@ export default function SignIn({ onSignedIn }) {
         <h2 id="signin-heading">{role === 'rider' ? 'Find your next ride.' : 'Take someone along.'}</h2>
         <p className="muted">{role === 'rider' ? 'Meet students already headed your way.' : 'Post your trip and share your available seats.'} Sign in with your Rutgers email to get started.</p>
       {step === 'email' && (
+        <>
+        <ScarletGoogleSignIn onSuccess={finishSignIn} />
         <form onSubmit={requestCode}>
           <label>Rutgers email<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="netid@scarletmail.rutgers.edu" /></label>
           <button disabled={busy}>{busy ? 'Sending your code…' : 'Send me a code →'}</button>
         </form>
+        </>
       )}
       {step === 'code' && (
         <form onSubmit={verify}>

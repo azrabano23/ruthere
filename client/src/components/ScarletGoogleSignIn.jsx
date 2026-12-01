@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api.js';
 
 export default function ScarletGoogleSignIn({ onSuccess }) {
   const container = useRef(null);
@@ -9,19 +10,12 @@ export default function ScarletGoogleSignIn({ onSuccess }) {
   callbackRef.current = async ({ credential }) => {
     setError('');
     try {
-      const response = await fetch('/api/auth/google', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credential }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Sign-in failed');
-      onSuccess?.(data.user);
+      onSuccess?.(await api.googleSignIn(credential));
     } catch (err) { setError(err.message); }
   };
 
   useEffect(() => {
-    if (!clientId) { setError('Google sign-in is not configured'); return; }
+    if (!clientId) return;
     let cancelled = false;
     const setup = () => {
       if (cancelled || !container.current || !window.google?.accounts?.id) return;
@@ -48,5 +42,7 @@ export default function ScarletGoogleSignIn({ onSuccess }) {
     return () => { cancelled = true; script?.removeEventListener('load', setup); };
   }, [clientId]);
 
-  return <div><div ref={container} />{error && <p role="alert" className="error">{error}</p>}</div>;
+  if (!clientId) return null;
+
+  return <div><div ref={container} data-testid="google-signin" />{error && <p role="alert" className="error">{error}</p>}</div>;
 }
