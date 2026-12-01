@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 
+// Public OAuth client ID (the server checks tokens against the same one). VITE_GOOGLE_CLIENT_ID overrides it;
+// set it to an empty string to hide the button.
+export const DEFAULT_GOOGLE_CLIENT_ID = '718223446726-r0sagrntjgg2757ap3d72nc994lk1267.apps.googleusercontent.com';
+
 export default function ScarletGoogleSignIn({ onSuccess }) {
   const container = useRef(null);
   const callbackRef = useRef(null);
   const [error, setError] = useState('');
-  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? DEFAULT_GOOGLE_CLIENT_ID;
 
   callbackRef.current = async ({ credential }) => {
     setError('');
