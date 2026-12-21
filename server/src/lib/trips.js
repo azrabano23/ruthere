@@ -33,3 +33,21 @@ export function splitFareCents(totalCents, n) {
 export function canCancel(trip, user) {
   return Boolean(trip && user && trip.posterId === user.id);
 }
+
+/** The driver may mark a trip finished once it has left. Returns { ok } or { ok: false, reason }. */
+export function decideFinishTrip({ trip, userId, now = Date.now() }) {
+  if (!trip) return { ok: false, reason: 'not_found' };
+  if (trip.posterId !== userId) return { ok: false, reason: 'not_driver' };
+  if (Date.parse(trip.departsAt) > now) return { ok: false, reason: 'not_departed' };
+  if (trip.finishedAt) return { ok: false, reason: 'already_finished' };
+  return { ok: true };
+}
+
+export const TRIP_MESSAGES = {
+  not_found: 'Trip not found',
+  not_driver: 'Only the driver can do that',
+  not_departed: "This trip hasn't left yet",
+  already_finished: 'This trip is already marked finished',
+  no_request: 'No seat request from that rider',
+  not_pending: 'That request was already answered',
+};

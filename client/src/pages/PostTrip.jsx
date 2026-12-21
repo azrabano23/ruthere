@@ -54,6 +54,7 @@ export default function PostTrip() {
   const [price, setPrice] = useState('3.50');
 
   const [instructions, setInstructions] = useState('');
+  const [requireApproval, setRequireApproval] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -279,6 +280,7 @@ export default function PostTrip() {
         pricePerSeatCents: driverFareCents,
 
         notes,
+        requireApproval,
       });
 
       navigate('/my-trips');
@@ -598,6 +600,15 @@ export default function PostTrip() {
                 }
               />
 
+            </label>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={requireApproval}
+                onChange={(e) => setRequireApproval(e.target.checked)}
+              />
+              {' '}I want to approve each rider before they get a seat
             </label>
 
           </section>

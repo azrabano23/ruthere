@@ -9,12 +9,21 @@ export default function Profile({ user, onUserChange }) {
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const [rating, setRating] = useState(null);
 
   // Load the profile from the signed-in account
   useEffect(() => {
     setName(user?.displayName || '');
     setVenmo((user?.paymentHandle || '').replace(/^@/, ''));
   }, [user]);
+
+  // Average of the ratings other riders gave me.
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let active = true;
+    Promise.resolve().then(() => api.ratingSummary(user.id)).then((r) => { if (active) setRating(r); }).catch(() => {});
+    return () => { active = false; };
+  }, [user?.id]);
 
   // Save profile information
   const handleSave = async (e) => {
@@ -78,6 +87,10 @@ export default function Profile({ user, onUserChange }) {
 
         <p className="profile-subtitle">
           Rutgers Ridesharing Member
+        </p>
+
+        <p className="profile-subtitle" data-testid="my-rating">
+          {rating?.count ? `★ ${rating.average.toFixed(1)} from ${rating.count} rating${rating.count === 1 ? '' : 's'}` : 'No ratings yet'}
         </p>
 
         {saved && (

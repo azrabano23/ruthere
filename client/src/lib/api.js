@@ -257,4 +257,18 @@ groupPayment: (id, action, riderId) =>
     }),
 
   ratingSummary: (userId) => call(`/ratings/user/${userId}`),
+
+  // Finishing rides, approving riders, and matching into groups
+  finishTrip: (id) => call(`/trips/${id}/finish`, { method: 'POST' }),
+  finishGroup: (id) => call(`/groups/${id}/finish`, { method: 'POST' }),
+  acceptRider: (tripId, riderId) => call(`/trips/${tripId}/riders/${riderId}/accept`, { method: 'POST' }),
+  declineRider: (tripId, riderId) => call(`/trips/${tripId}/riders/${riderId}/decline`, { method: 'POST' }),
+  matchGroup: (group) => call('/groups/match', { method: 'POST', body: group }),
+
+  // Admin
+  adminReports: () => call('/trust/reports'),
+  dismissReport: (id) => call(`/trust/reports/${id}/dismiss`, { method: 'POST' }),
+  suspendReported: (id) => call(`/trust/reports/${id}/suspend`, { method: 'POST' }),
+  addPickupSpot: (spot) => call('/pickup-spots', { method: 'POST', body: spot }),
+  removePickupSpot: (id) => call(`/pickup-spots/${id}`, { method: 'DELETE' }),
 };

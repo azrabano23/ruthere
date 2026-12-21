@@ -161,3 +161,16 @@ CREATE TABLE IF NOT EXISTS ratings (
   CHECK (rater_id <> rated_id),
   UNIQUE (rater_id, rated_id, context_type, context_id)
 );
+
+-- Finishing rides, driver approval of riders, and editable pickup spots
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS require_approval BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE uber_groups ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+ALTER TABLE seat_reservations ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('pending', 'confirmed'));
+CREATE TABLE IF NOT EXISTS pickup_spots (
+  id TEXT PRIMARY KEY,
+  campus TEXT NOT NULL,
+  label TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL
+);

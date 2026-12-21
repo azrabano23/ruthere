@@ -13,3 +13,16 @@ export const PICKUP_SPOTS = [
   { id: 'yard', campus: 'College Ave',   label: 'The Yard',                    lat: 40.5003, lng: -74.4475 },
   { id: 'nbts', campus: 'Off campus',    label: 'New Brunswick Train Station', lat: 40.4967, lng: -74.4460 },
 ];
+
+/** Cleans an admin's new pickup spot. Returns { spot } or { errors }. */
+export function validateSpot(input = {}) {
+  const label = String(input.label ?? '').trim();
+  const campus = String(input.campus ?? '').trim();
+  const lat = Number(input.lat), lng = Number(input.lng);
+  const errors = [];
+  if (label.length < 2 || label.length > 60) errors.push('Name must be 2 to 60 characters');
+  if (campus.length < 2 || campus.length > 30) errors.push('Campus must be 2 to 30 characters');
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) errors.push('Latitude must be a number from -90 to 90');
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) errors.push('Longitude must be a number from -180 to 180');
+  return errors.length ? { errors } : { spot: { label, campus, lat, lng } };
+}

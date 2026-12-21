@@ -1,9 +1,13 @@
 // Sign-in with a one-time code emailed to a Rutgers address, plus the current user's profile.
+import { isAdmin } from '../lib/drivers.js';
 import { Router } from 'express';
 import { allowedDomains, isRutgersEmail, generateCode, hashCode, checkCode, setSessionCookie, signSocketToken, requireUser, resendWaitSeconds, CODE_TTL_MS } from '../lib/auth.js';
 import { sendCode } from '../lib/email.js';
 import { isEmailish } from '../lib/safety.js';
 import { verifyScarletGoogleCredential } from '../lib/google.js';
+
+// The browser shows the Admin page only to admins; the server still checks every admin route.
+const withAdmin = (user) => (user ? { ...user, isAdmin: isAdmin(user) } : user);
 
 export function authRouter(store, { verifyGoogleCredential = verifyScarletGoogleCredential } = {}) {
   const r = Router();
@@ -40,7 +44,7 @@ export function authRouter(store, { verifyGoogleCredential = verifyScarletGoogle
       let isNew = false;
       if (!user) { user = await store.users.create({ email }); isNew = true; }
       setSessionCookie(res, user);
-      res.json({ user, isNew });
+      res.json({ user: withAdmin(user), isNew });
     } catch (e) { next(e); }
   });
 
@@ -65,11 +69,11 @@ export function authRouter(store, { verifyGoogleCredential = verifyScarletGoogle
         }
       }
       setSessionCookie(res, user);
-      res.json({ user, isNew });
+      res.json({ user: withAdmin(user), isNew });
     } catch (e) { next(e); }
   });
 
-  r.get('/me', requireUser(store), (req, res) => res.json({ user: req.user }));
+  r.get('/me', requireUser(store), (req, res) => res.json({ user: withAdmin(req.user) }));
 
   // Token for the live-update socket, which connects straight to the API host.
   r.get('/socket-token', requireUser(store), (req, res) => res.json({ token: signSocketToken(req.user) }));
@@ -80,7 +84,7 @@ export function authRouter(store, { verifyGoogleCredential = verifyScarletGoogle
       const emergencyContactEmail = req.body?.emergencyContactEmail === undefined ? undefined : String(req.body.emergencyContactEmail).trim().toLowerCase();
       if (!isEmailish(emergencyContactEmail)) return res.status(400).json({ error: "That emergency contact email doesn't look right" });
       const user = await store.users.update(req.user.id, { displayName, paymentHandle, emergencyContactName, emergencyContactPhone, emergencyContactEmail });
-      res.json({ user });
+      res.json({ user: withAdmin(user) });
     } catch (e) { next(e); }
   });
 

@@ -26,6 +26,20 @@ export default function Groups() {
       .finally(() => setLoading(false));
   }, []);
 
+  async function handleMatch() {
+    setError('');
+    if (!meetingSpot.trim() || !destination.trim() || !departsAt) { setError('Fill in the meeting spot, destination and departure time first.'); return; }
+    setSubmitting(true);
+    try {
+      const res = await api.matchGroup({ meetingSpot, destination, departsAt });
+      navigate(`/groups/${res.group.id}`);
+    } catch (err) {
+      setError(err.data?.errors?.join(' · ') || err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleCreate(e) {
     e.preventDefault();
     setError('');
@@ -86,6 +100,11 @@ export default function Groups() {
         <button type="submit" disabled={submitting}>
           {submitting ? 'Creating…' : 'Create Group'}
         </button>
+        {' '}
+        <button type="button" disabled={submitting} onClick={handleMatch}>
+          Find me a group
+        </button>
+        <p className="muted">"Find me a group" puts you in an open group with the same meeting spot and destination, leaving within 15 minutes of your time, or starts one if there isn't any.</p>
       </form>
 
       <h3>Active Groups</h3>

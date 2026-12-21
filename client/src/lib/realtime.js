@@ -71,6 +71,10 @@ export function describeEvent(e) {
     case 'group_locked': return 'Your group is locked. Check the meeting spot.';
     case 'fare_entered': return 'The fare is in. See what you owe.';
     case 'group_cancelled': return 'Your group was cancelled.';
+    case 'group_finished': return 'Your group ride was marked finished. You can rate the people you rode with.';
+    case 'seat_request': return `${e.by ?? 'A rider'} asked for a seat. Accept or decline on your trip.`;
+    case 'seat_decision': return e.decision === 'accept' ? `${e.by ?? 'The driver'} accepted your seat request.` : `${e.by ?? 'The driver'} declined your seat request.`;
+    case 'trip_finished': return 'Your ride was marked finished. You can rate the driver.';
     default: return null;
   }
 }
