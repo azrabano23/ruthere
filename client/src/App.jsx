@@ -14,6 +14,7 @@ import { disconnect } from './lib/realtime.js';
 import Groups from './pages/Groups.jsx';
 import FindRide from './pages/FindRide.jsx';
 import GroupDetail from './pages/GroupDetail.jsx';
+import Admin from './pages/Admin.jsx';
 
 export default function App() {
   const [user, setUser] = useState(undefined); // undefined = loading, null = signed out
@@ -46,6 +47,7 @@ export default function App() {
             <Link to="/driver-apply">Driver application</Link>
             <Link to="/post">Post a trip</Link>
             <Link to="/profile">Profile</Link>
+            {user.isAdmin && <Link to="/admin">Admin</Link>}
             <button className="linkish" onClick={signOut}>Sign out ({user.email.split('@')[0]})</button>
           </>) : <a href="#signin">Sign in <span aria-hidden="true">↗</span></a>}
         </nav>
@@ -64,6 +66,7 @@ export default function App() {
           <Route path="/driver-dashboard" element={user ? <DriverDashboard /> : <Navigate to="/" />} />
           <Route path="/driver-apply" element={user ? <DriverApply /> : <Navigate to="/" />} />
           <Route path="/post" element={user ? <PostTrip /> : <Navigate to="/" />} />
+          <Route path="/admin" element={user?.isAdmin ? <Admin /> : <Navigate to="/" />} />
         </Routes>
       </main>
       <footer>Made for the way Rutgers moves. · Campus and beyond.</footer>

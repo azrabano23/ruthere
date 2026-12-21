@@ -1,7 +1,9 @@
 
 import { Router } from 'express';
 import { requireUser } from '../lib/auth.js';
-import { validateGroup, GROUP_MESSAGES } from '../lib/groups.js';
+import { validateGroup, GROUP_MESSAGES, findGroupMatch, decideFinishGroup } from '../lib/groups.js';
+import { isSuspended, suspendedMessage } from '../lib/trust.js';
+import { hiddenIdsFor, recordLeave } from './trust.js';
 import { venmoLink } from '../lib/groupPayments.js';
 import { publish } from '../lib/events.js';
 import { validateMessage } from '../lib/messages.js';
@@ -63,6 +65,8 @@ const STATUS_BY_REASON = {
   already_joined: 409,
   full: 409,
   not_open: 409,
+  not_departed: 409,
+  already_finished: 409,
   invalid_spot: 400,
   fare_finalized: 409,
   not_locked: 409,
@@ -105,7 +109,9 @@ export function groupsRouter(store) {
   // List active groups.
   r.get('/', requireUser(store), async (req, res, next) => {
     try {
-      const groups = await store.groups.listActive();
+      const hidden = await hiddenIdsFor(store, req.user.id);
+      const groups = (await store.groups.listActive())
+        .filter((g) => !g.members.some((m) => hidden.has(m.userId) && m.userId !== req.user.id));
 
       res.json(
         groups.map(({ payment, ...group }) => group)
@@ -166,9 +172,59 @@ export function groupsRouter(store) {
     }
   });
 
+  // Suspended riders and blocked pairs can't join a group, same as driver trips.
+  async function joinRefusal(groupId, user) {
+    if (isSuspended(user)) return { status: 403, body: { error: suspendedMessage(user.suspendedUntil), reason: 'suspended' } };
+    const group = await store.groups.findById(groupId);
+    if (group) {
+      const hidden = await hiddenIdsFor(store, user.id);
+      if (group.members.some((m) => hidden.has(m.userId))) return { status: 409, body: { error: "You can't join this group", reason: 'blocked' } };
+    }
+    return null;
+  }
+
+  // Find a group for me, or start one. Same meeting spot and destination, leaving within 15 minutes.
+  r.post('/match', requireUser(store), async (req, res, next) => {
+    try {
+      const errors = validateGroup(req.body);
+      if (errors.length) return res.status(400).json({ errors });
+      if (isSuspended(req.user)) return res.status(403).json({ error: suspendedMessage(req.user.suspendedUntil), reason: 'suspended' });
+      const { meetingSpot, destination, departsAt, maxCapacity = 4 } = req.body;
+      const hidden = await hiddenIdsFor(store, req.user.id);
+      const found = findGroupMatch(await store.groups.listActive(), { meetingSpot, destination, departsAt }, req.user.id, hidden);
+      if (found) {
+        const verdict = await store.groups.join(found.id, req.user.id);
+        if (verdict.ok) {
+          announce('group_joined', verdict.group, req.user);
+          if (verdict.group.status === 'locked') announce('group_locked', verdict.group, req.user);
+          return res.status(201).json({ matched: true, group: await viewGroup(store, verdict.group, req.user.id) });
+        }
+        // Lost a race for the last spot: fall through and start a group instead.
+      }
+      const group = await store.groups.create({ creatorId: req.user.id, meetingSpot, destination, departsAt: new Date(departsAt).toISOString(), maxCapacity });
+      res.status(201).json({ matched: false, group });
+    } catch (e) { next(e); }
+  });
+
+  // The leader marks the ride finished once it has left.
+  r.post('/:id/finish', requireUser(store), async (req, res, next) => {
+    try {
+      const group = await store.groups.findById(req.params.id);
+      const verdict = decideFinishGroup({ group, userId: req.user.id, members: group?.members ?? [] });
+      if (!verdict.ok) return sendVerdictError(res, verdict.reason);
+      const done = await store.groups.markFinished(group.id);
+      if (!done) return sendVerdictError(res, 'already_finished');
+      announce('group_finished', done, req.user);
+      res.json({ ok: true, group: await viewGroup(store, done, req.user.id) });
+    } catch (e) { next(e); }
+  });
+
   // Join group.
   r.post('/:id/join', requireUser(store), async (req, res, next) => {
     try {
+      const refused = await joinRefusal(req.params.id, req.user);
+      if (refused) return res.status(refused.status).json(refused.body);
+
       const verdict = await store.groups.join(
         req.params.id,
         req.user.id
@@ -206,8 +262,12 @@ export function groupsRouter(store) {
       }
       announce(verdict.group.status === 'cancelled' ? 'group_cancelled' : 'group_left', verdict.group, req.user);
 
+      // Leaving within an hour of departure is a strike, same as giving up a seat on a driver's trip.
+      const standing = await recordLeave(store, req.user.id, verdict.group.departureTime);
+
       res.json({
         ok: true,
+        ...standing,
         group: await viewGroup(
           store,
           verdict.group,

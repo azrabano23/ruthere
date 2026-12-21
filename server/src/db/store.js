@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { decideReservation } from '../lib/reservations.js';
 import { applySchema } from './migrate.js';
+import { PICKUP_SPOTS } from '../lib/pickupSpots.js';
 import { changeGroupPayment } from '../lib/groupPayments.js';
 
 import {
@@ -25,6 +26,8 @@ function memoryStore() {
   const strikes = [], reports = new Map(), blocks = new Set(); // blocks holds "blockerId:blockedId"
   const uberGroups = new Map(), uberGroupMembers = new Map();
   const groupMessages = [], ratings = new Map(); // ratings key: rater:rated:type:contextId
+  const seatStatus = new Map(); // `${tripId}:${riderId}` -> 'pending' | 'confirmed' (missing means confirmed)
+  const spots = PICKUP_SPOTS.map((x) => ({ ...x }));
   return {
     kind: 'memory',
     strikes: {
@@ -99,6 +102,7 @@ async reportFee(tripId, riderId) {
 },
 
 async release(tripId, riderId) {
+  seatStatus.delete(`${tripId}:${riderId}`);
   feePayments.delete(`${tripId}:${riderId}`);
   payments.delete(`${tripId}:${riderId}`);
 
@@ -108,6 +112,8 @@ async release(tripId, riderId) {
       async markPayment(tripId, riderId, from, to) { const key = `${tripId}:${riderId}`; if (!reservations.get(tripId)?.has(riderId) || (payments.get(key) ?? 'unpaid') !== from) return false; payments.set(key, to); return true; },
       async earnings(posterId) { let total = 0; for (const trip of trips.values()) if (trip.posterId === posterId) for (const rider of reservations.get(trip.id) ?? []) if (payments.get(`${trip.id}:${rider}`) === 'received') total += trip.pricePerSeatCents ?? 0; return total; },
       async countForTrip(tripId) { return reservations.get(tripId)?.size ?? 0; },
+      async status(tripId, riderId) { return reservations.get(tripId)?.has(riderId) ? (seatStatus.get(`${tripId}:${riderId}`) ?? 'confirmed') : null; },
+      async setStatus(tripId, riderId, status) { if (!reservations.get(tripId)?.has(riderId)) return false; seatStatus.set(`${tripId}:${riderId}`, status); return true; },
       async has(tripId, riderId) { return reservations.get(tripId)?.has(riderId) ?? false; },
       async listRiders(tripId) { return [...(reservations.get(tripId) ?? [])]; },
     },
@@ -131,7 +137,8 @@ async release(tripId, riderId) {
       async findById(id) { return trips.get(id) ?? null; },
       async listUpcoming() { const now = Date.now(); return [...trips.values()].filter((t) => Date.parse(t.departsAt) > now).sort((a, b) => Date.parse(a.departsAt) - Date.parse(b.departsAt)); },
       async listByPoster(posterId) { return [...trips.values()].filter((t) => t.posterId === posterId).sort((a, b) => Date.parse(a.departsAt) - Date.parse(b.departsAt)); },
-      async delete(id) { for (const rider of reservations.get(id) ?? []) payments.delete(`${id}:${rider}`); reservations.delete(id); return trips.delete(id); },
+      async delete(id) { for (const rider of reservations.get(id) ?? []) { payments.delete(`${id}:${rider}`); seatStatus.delete(`${id}:${rider}`); } reservations.delete(id); return trips.delete(id); },
+      async markFinished(id) { const t = trips.get(id); if (!t || t.finishedAt) return null; t.finishedAt = new Date().toISOString(); return t; },
     },
     groups: {
       async isMember(groupId, userId) { return (uberGroupMembers.get(groupId) ?? []).some((m) => m.userId === userId); },
@@ -168,6 +175,8 @@ async release(tripId, riderId) {
         uberGroupMembers.set(group.id, [{ userId: creatorId, role: 'leader', joinedAt: now }]);
         return this.findById(group.id);
       },
+
+      async markFinished(id) { const g = uberGroups.get(id); if (!g || g.finishedAt) return null; g.finishedAt = new Date().toISOString(); return this.findById(id); },
 
       async findById(id) {
         const g = uberGroups.get(id);
@@ -254,6 +263,15 @@ async release(tripId, riderId) {
         return { ok: true, group: await this.findById(groupId) };
       },
     },
+    pickupSpots: {
+      async list() { return spots.map((x) => ({ ...x })); },
+      async add({ campus, label, lat, lng }) {
+        const spot = { id: `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20)}-${crypto.randomUUID().slice(0, 4)}`, campus, label, lat, lng };
+        spots.push(spot);
+        return { ...spot };
+      },
+      async remove(id) { const i = spots.findIndex((x) => x.id === id); if (i < 0) return false; spots.splice(i, 1); return true; },
+    },
     groupMessages: {
       async add(groupId, userId, text) {
         const m = { id: crypto.randomUUID(), groupId, userId, text, createdAt: new Date().toISOString() };
@@ -294,6 +312,10 @@ async function pgStore(connectionString) {
     await pool.query('select 1');
     console.log('[db] connected');
     await applySchema(pool);
+    // First start only: copy the built-in pickup spots into the table so admins can edit them.
+    if ((await pool.query('select 1 from pickup_spots limit 1')).rowCount === 0) {
+      for (const x of PICKUP_SPOTS) await pool.query('insert into pickup_spots(id, campus, label, lat, lng) values($1,$2,$3,$4,$5) on conflict do nothing', [x.id, x.campus, x.label, x.lat, x.lng]);
+    }
   } catch (err) {
     const detail = err.message || (err.errors ?? []).map((e) => e.message).join('; ');
     console.error(`[db] cannot reach the database: ${detail}`);
@@ -309,6 +331,7 @@ async function pgStore(connectionString) {
     origin: { label: r.origin_label, lat: r.origin_lat, lng: r.origin_lng },
     destination: { label: r.dest_label, lat: r.dest_lat, lng: r.dest_lng },
     departsAt: r.departs_at, seats: r.seats, pricePerSeatCents: r.price_per_seat_cents, notes: r.notes, createdAt: r.created_at,
+    requireApproval: r.require_approval ?? false, finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
   });
   const groupRow = (r) => r && ({
     id: r.id,
@@ -319,6 +342,7 @@ async function pgStore(connectionString) {
     maxCapacity: r.max_capacity,
     status: r.status,
     createdAt: r.created_at,
+    finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
     members: r.members ?? [],
     payment: r.payment ?? null,
   });
@@ -425,6 +449,8 @@ async reportFee(tripId, riderId) {
       async earnings(posterId) { return Number((await pool.query("select coalesce(sum(t.price_per_seat_cents),0) as total from trips t join seat_reservations s on s.trip_id=t.id where t.poster_id=$1 and s.payment_status='received'", [posterId])).rows[0].total); },
       async release(tripId, riderId) { return (await pool.query('delete from seat_reservations where trip_id=$1 and rider_id=$2', [tripId, riderId])).rowCount > 0; },
       async countForTrip(tripId) { return Number((await pool.query('select count(*)::int as n from seat_reservations where trip_id=$1', [tripId])).rows[0].n); },
+      async status(tripId, riderId) { return (await pool.query('select status from seat_reservations where trip_id=$1 and rider_id=$2', [tripId, riderId])).rows[0]?.status ?? null; },
+      async setStatus(tripId, riderId, status) { return (await pool.query('update seat_reservations set status=$3 where trip_id=$1 and rider_id=$2', [tripId, riderId, status])).rowCount > 0; },
       async has(tripId, riderId) { return (await pool.query('select 1 from seat_reservations where trip_id=$1 and rider_id=$2', [tripId, riderId])).rowCount > 0; },
       async listRiders(tripId) { return (await pool.query('select rider_id from seat_reservations where trip_id=$1 order by created_at', [tripId])).rows.map((r) => r.rider_id); },
     },
@@ -452,17 +478,19 @@ async reportFee(tripId, riderId) {
     trips: {
       async create(t) {
         const r = (await pool.query(
-          `insert into trips(poster_id,origin_label,origin_lat,origin_lng,dest_label,dest_lat,dest_lng,departs_at,seats,price_per_seat_cents,notes)
-           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`,
-          [t.posterId, t.origin.label, t.origin.lat, t.origin.lng, t.destination.label, t.destination.lat, t.destination.lng, t.departsAt, t.seats, t.pricePerSeatCents, t.notes])).rows[0];
+          `insert into trips(poster_id,origin_label,origin_lat,origin_lng,dest_label,dest_lat,dest_lng,departs_at,seats,price_per_seat_cents,notes,require_approval)
+           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,
+          [t.posterId, t.origin.label, t.origin.lat, t.origin.lng, t.destination.label, t.destination.lat, t.destination.lng, t.departsAt, t.seats, t.pricePerSeatCents, t.notes, Boolean(t.requireApproval)])).rows[0];
         return tripRow(r);
       },
       async findById(id) { return tripRow((await pool.query('select * from trips where id=$1', [id])).rows[0]); },
+      async markFinished(id) { return tripRow((await pool.query('update trips set finished_at=now() where id=$1 and finished_at is null returning *', [id])).rows[0]) ?? null; },
       async listUpcoming() { return (await pool.query('select * from trips where departs_at > now() order by departs_at asc limit 100')).rows.map(tripRow); },
       async listByPoster(posterId) { return (await pool.query('select * from trips where poster_id=$1 order by departs_at asc', [posterId])).rows.map(tripRow); },
       async delete(id) { return (await pool.query('delete from trips where id=$1', [id])).rowCount > 0; },
     },
     groups: {
+      async markFinished(id) { const r = await pool.query('update uber_groups set finished_at=now() where id=$1 and finished_at is null', [id]); return r.rowCount ? this.findById(id) : null; },
       async isMember(groupId, userId) { return (await pool.query('select 1 from uber_group_members where group_id=$1 and user_id=$2', [groupId, userId])).rowCount > 0; },
       async changePayment(groupId, userId, action, body) {
   const client = await pool.connect();
@@ -720,6 +748,15 @@ async reportFee(tripId, riderId) {
           client.release();
         }
       },
+    },
+    pickupSpots: {
+      async list() { return (await pool.query('select id, campus, label, lat, lng from pickup_spots order by campus, label')).rows; },
+      async add({ campus, label, lat, lng }) {
+        const id = `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20)}-${crypto.randomUUID().slice(0, 4)}`;
+        await pool.query('insert into pickup_spots(id, campus, label, lat, lng) values($1,$2,$3,$4,$5)', [id, campus, label, lat, lng]);
+        return { id, campus, label, lat, lng };
+      },
+      async remove(id) { return (await pool.query('delete from pickup_spots where id=$1', [id])).rowCount > 0; },
     },
     groupMessages: {
       async add(groupId, userId, text) {

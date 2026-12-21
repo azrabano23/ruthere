@@ -43,7 +43,7 @@ export function createApp(store, deps = {}) {
   app.use('/auth', authRouter(store, deps));
   app.use('/trips', tripsRouter(store));
   app.use('/groups', groupsRouter(store));
-  app.use('/pickup-spots', pickupSpotsRouter());
+  app.use('/pickup-spots', pickupSpotsRouter(store));
   app.use('/safety', safetyRouter(store));
   app.use('/drivers', driversRouter(store));
   app.use('/trust', trustRouter(store));

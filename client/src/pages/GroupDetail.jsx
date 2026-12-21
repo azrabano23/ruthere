@@ -5,6 +5,7 @@ import { api } from '../lib/api.js';
 import { onEvent, watchGroup, describeEvent } from '../lib/realtime.js';
 import GroupChat from '../components/GroupChat.jsx';
 import RatePeople from '../components/RatePeople.jsx';
+import PickupMap from '../components/PickupMap.jsx';
 
 function money(cents) {
   return `$${(cents / 100).toFixed(2)}`;
@@ -19,6 +20,7 @@ export default function GroupDetail({ user }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState('');
+  const [spots, setSpots] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -38,6 +40,13 @@ export default function GroupDetail({ user }) {
       active = false;
     };
   }, [id]);
+
+  // Pickup spots with coordinates, so the meeting spot can open on a map.
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => api.pickupSpots()).then((s) => { if (active && Array.isArray(s)) setSpots(s); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Live updates: when someone joins, leaves, locks or enters the fare, reload the group.
   const isMemberNow = !!group?.members?.some((m) => m.userId === user.id);
@@ -129,6 +138,9 @@ export default function GroupDetail({ user }) {
     );
   }
 
+  const knownSpot = spots.find((x) => x.label.toLowerCase() === String(group.meetingSpot).trim().toLowerCase());
+  const mapPlace = knownSpot ? { label: knownSpot.label, lat: knownSpot.lat, lng: knownSpot.lng } : { label: `${group.meetingSpot}, New Brunswick, NJ` };
+
   return (
     <section className="card">
 
@@ -141,6 +153,8 @@ export default function GroupDetail({ user }) {
       </h2>
 
       {live && <p className="muted" role="status">{live}</p>}
+
+      <PickupMap place={mapPlace} />
 
       <dl className="facts">
 
@@ -588,6 +602,11 @@ export default function GroupDetail({ user }) {
           </p>
 
         </section>
+      )}
+
+      {isMember && group.finishedAt && <p role="status"><strong>Ride finished.</strong></p>}
+      {isLeader && !group.finishedAt && new Date(group.departureTime ?? group.departsAt) <= new Date() && (
+        <button disabled={busy} onClick={() => runAction(() => api.finishGroup(id))}>Mark ride finished</button>
       )}
 
       {isMember && <GroupChat groupId={id} user={user} />}

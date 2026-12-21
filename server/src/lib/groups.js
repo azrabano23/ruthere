@@ -122,4 +122,40 @@ export const GROUP_MESSAGES = {
   not_leader: 'Only the group leader can perform this action',
   not_open: 'Group must be open to make this change',
   invalid_spot: 'A valid meeting spot is required',
+  not_departed: "This group hasn't left yet",
+  already_finished: 'This group is already marked finished',
 };
+export const MATCH_WINDOW_MS = 15 * 60 * 1000; // a group within 15 minutes of what you asked for counts as a match
+
+const norm = (s) => String(s ?? '').trim().toLowerCase();
+
+/**
+ * Picks the open group a rider should be placed in: same meeting spot and destination, leaving within
+ * 15 minutes of the requested time, with room, not already theirs, and with nobody they've blocked or
+ * who blocked them. The closest departure wins; ties go to the fuller group. Returns the group or null.
+ */
+export function findGroupMatch(groups, { meetingSpot, destination, departsAt }, userId, hiddenIds = new Set(), now = Date.now()) {
+  const want = Date.parse(departsAt);
+  const fits = groups.filter((g) =>
+    g.status === 'open' &&
+    norm(g.meetingSpot) === norm(meetingSpot) &&
+    norm(g.destination) === norm(destination) &&
+    Date.parse(g.departureTime) > now &&
+    Math.abs(Date.parse(g.departureTime) - want) <= MATCH_WINDOW_MS &&
+    g.members.length < g.maxCapacity &&
+    !g.members.some((m) => m.userId === userId || hiddenIds.has(m.userId)));
+  fits.sort((a, b) =>
+    Math.abs(Date.parse(a.departureTime) - want) - Math.abs(Date.parse(b.departureTime) - want) ||
+    b.members.length - a.members.length);
+  return fits[0] ?? null;
+}
+
+/** Only the leader may mark a group finished, and only after it has left. */
+export function decideFinishGroup({ group, userId, members, now = Date.now() }) {
+  if (!group) return { ok: false, reason: 'not_found' };
+  const member = members.find((m) => m.userId === userId);
+  if (!member || member.role !== 'leader') return { ok: false, reason: 'not_leader' };
+  if (Date.parse(group.departureTime) > now) return { ok: false, reason: 'not_departed' };
+  if (group.finishedAt) return { ok: false, reason: 'already_finished' };
+  return { ok: true };
+}

@@ -100,7 +100,7 @@ function TripDetailContent({ id, user, onUserChange }) {
         seatsLeft
       } : current);
 
-      setMsg("You're in. The pickup spot and the group's details will show here.");
+      setMsg(fresh?.myStatus === 'pending' ? 'Request sent. The driver will accept or decline it. Your seat is held until then.' : "You're in. The pickup spot and the group's details will show here.");
     } catch (err) {
       if (err.status === 404 || err.status === 410) {
         setTrip(null);
@@ -172,7 +172,8 @@ function TripDetailContent({ id, user, onUserChange }) {
 
       if (
         e.channel === 'trip' ||
-        e.channel === 'reconnected'
+        e.channel === 'reconnected' ||
+        (e.channel === 'notice' && matchesTrip)
       ) {
         reloadTrip();
 
@@ -309,6 +310,9 @@ function TripDetailContent({ id, user, onUserChange }) {
           {mine
             ? 'You'
             : (trip.posterName ?? 'A verified Rutgers student')}
+          {trip.posterRating?.count > 0 && (
+            <span className="muted" data-testid="driver-rating"> · ★ {trip.posterRating.average.toFixed(1)} ({trip.posterRating.count})</span>
+          )}
         </dd>
 
         {trip.notes && (
@@ -335,7 +339,11 @@ function TripDetailContent({ id, user, onUserChange }) {
       {!mine && trip.joined && (
         <>
           <p>
-            <strong>You have a seat on this trip.</strong>
+            <strong>
+              {trip.myStatus === 'pending'
+                ? 'Waiting for the driver to accept your request.'
+                : 'You have a seat on this trip.'}
+            </strong>
           </p>
 
           <button
@@ -445,6 +453,27 @@ function TripDetailContent({ id, user, onUserChange }) {
       </p>
     </section>
 )}
+
+{mine && (trip.seatPayments ?? []).some((p) => p.seatStatus === 'pending') && (
+  <section className="card">
+    <h2>Seat requests</h2>
+    {trip.seatPayments.filter((p) => p.seatStatus === 'pending').map((p) => (
+      <div key={p.riderId}>
+        <p><strong>{p.name}</strong> wants a seat</p>
+        <button disabled={busy} onClick={() => paymentAction(() => api.acceptRider(id, p.riderId))}>Accept</button>
+        {' '}
+        <button className="danger" disabled={busy} onClick={() => paymentAction(() => api.declineRider(id, p.riderId))}>Decline</button>
+      </div>
+    ))}
+  </section>
+)}
+
+{mine && (trip.finishedAt ? (
+  <p role="status"><strong>Ride finished.</strong></p>
+) : new Date(trip.departsAt) <= new Date() && (
+  <button disabled={busy} onClick={() => paymentAction(() => api.finishTrip(id))}>Mark ride finished</button>
+))}
+{!mine && trip.joined && trip.finishedAt && <p role="status"><strong>The driver marked this ride finished.</strong></p>}
 
 {mine && (trip.seatPayments ?? []).length > 0 && (
   <section className="card">

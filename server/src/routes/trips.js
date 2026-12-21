@@ -5,7 +5,7 @@
 
 import { Router } from 'express';
 import { requireUser } from '../lib/auth.js';
-import { validateTrip, canCancel } from '../lib/trips.js';
+import { validateTrip, canCancel, decideFinishTrip, TRIP_MESSAGES } from '../lib/trips.js';
 import { RESERVATION_MESSAGES } from '../lib/reservations.js';
 import { hideBlocked, isSuspended, suspendedMessage } from '../lib/trust.js';
 import { hiddenIdsFor, recordLeave } from './trust.js';
@@ -249,6 +249,7 @@ export function tripsRouter(store) {
         seats,
         pricePerSeatCents,
         notes = '',
+        requireApproval = false,
       } = req.body;
 
       const trip = await store.trips.create({
@@ -259,6 +260,7 @@ export function tripsRouter(store) {
         seats,
         pricePerSeatCents,
         notes: String(notes).slice(0, 280),
+        requireApproval: requireApproval === true,
       });
 
       res.status(201).json(withPricing(trip));
@@ -328,6 +330,10 @@ export function tripsRouter(store) {
         return res.status(400).json({
           error: 'No fixed fare for this seat',
         });
+      }
+
+      if (!driver && (await store.reservations.status(trip.id, riderId)) === 'pending') {
+        return res.status(409).json({ error: 'The driver has to accept your request before you pay', reason: 'pending' });
       }
 
       const from = driver ? 'paid' : 'unpaid';
@@ -420,6 +426,7 @@ r.post('/:id/service-fee', requireUser(store), async (req, res, next) => {
         ]);
 
       const joined = riderIds.includes(req.user.id);
+      const myStatus = joined ? await store.reservations.status(trip.id, req.user.id) : null;
 
       const onTrip =
         joined || trip.posterId === req.user.id;
@@ -474,6 +481,8 @@ r.post('/:id/service-fee', requireUser(store), async (req, res, next) => {
                     id
                   ),
 
+                seatStatus: await store.reservations.status(trip.id, id),
+
                 name:
                   (await store.users.findById(id))
                     ?.displayName || 'Rider',
@@ -484,6 +493,8 @@ r.post('/:id/service-fee', requireUser(store), async (req, res, next) => {
       res.json({
         ...withPricing(trip),
         posterName: poster?.displayName ?? null,
+        posterRating: await store.ratings.summary(trip.posterId),
+        myStatus,
         seatsLeft: trip.seats - riderIds.length,
         joined,
         people,
@@ -572,6 +583,13 @@ feeStatus: joined
       const updatedTrip =
         await store.trips.findById(req.params.id);
 
+      // A driver who wants to approve riders gets each request as "pending"; the seat is held meanwhile.
+      const status = updatedTrip.requireApproval ? 'pending' : 'confirmed';
+      if (status === 'pending') {
+        await store.reservations.setStatus(req.params.id, req.user.id, 'pending');
+        publish('seat_request', { tripId: req.params.id, userIds: [updatedTrip.posterId], by: req.user.displayName || 'A rider' });
+      }
+
       const seatsLeft =
         updatedTrip.seats -
         (await store.reservations.countForTrip(
@@ -587,11 +605,48 @@ feeStatus: joined
       res.status(201).json({
         ok: true,
         seatsLeft,
+        status,
       });
 
     } catch (e) {
       next(e);
     }
+  });
+
+  // Driver: accept or decline a rider's request. Declining frees the seat and is not a strike.
+  const answer = (decision) => async (req, res, next) => {
+    try {
+      const trip = await store.trips.findById(req.params.id);
+      if (!trip) return res.status(404).json({ error: TRIP_MESSAGES.not_found });
+      if (trip.posterId !== req.user.id) return res.status(403).json({ error: TRIP_MESSAGES.not_driver });
+      const riderId = req.params.riderId;
+      const current = await store.reservations.status(trip.id, riderId);
+      if (!current) return res.status(404).json({ error: TRIP_MESSAGES.no_request, reason: 'no_request' });
+      if (decision === 'accept') {
+        if (current !== 'pending') return res.status(409).json({ error: TRIP_MESSAGES.not_pending, reason: 'not_pending' });
+        await store.reservations.setStatus(trip.id, riderId, 'confirmed');
+      } else {
+        await store.reservations.release(trip.id, riderId);
+        publish('seat_released', { tripId: trip.id, seatsLeft: trip.seats - (await store.reservations.countForTrip(trip.id)), by: 'The driver' });
+      }
+      publish('seat_decision', { tripId: trip.id, userIds: [riderId], decision, by: req.user.displayName || 'The driver' });
+      res.json({ ok: true, decision });
+    } catch (e) { next(e); }
+  };
+  r.post('/:id/riders/:riderId/accept', requireUser(store), answer('accept'));
+  r.post('/:id/riders/:riderId/decline', requireUser(store), answer('decline'));
+
+  // Driver: mark the trip finished once it has left.
+  r.post('/:id/finish', requireUser(store), async (req, res, next) => {
+    try {
+      const trip = await store.trips.findById(req.params.id);
+      const verdict = decideFinishTrip({ trip, userId: req.user.id });
+      if (!verdict.ok) return res.status(verdict.reason === 'not_found' ? 404 : verdict.reason === 'not_driver' ? 403 : 409).json({ error: TRIP_MESSAGES[verdict.reason], reason: verdict.reason });
+      const done = await store.trips.markFinished(trip.id);
+      if (!done) return res.status(409).json({ error: TRIP_MESSAGES.already_finished, reason: 'already_finished' });
+      publish('trip_finished', { tripId: trip.id, userIds: await store.reservations.listRiders(trip.id), by: req.user.displayName || 'The driver' });
+      res.json({ ok: true, trip: withPricing(done) });
+    } catch (e) { next(e); }
   });
 
   // Give up my seat.
