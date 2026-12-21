@@ -24,6 +24,7 @@ function memoryStore() {
   const feePayments = new Map();
   const strikes = [], reports = new Map(), blocks = new Set(); // blocks holds "blockerId:blockedId"
   const uberGroups = new Map(), uberGroupMembers = new Map();
+  const groupMessages = [], ratings = new Map(); // ratings key: rater:rated:type:contextId
   return {
     kind: 'memory',
     strikes: {
@@ -133,6 +134,7 @@ async release(tripId, riderId) {
       async delete(id) { for (const rider of reservations.get(id) ?? []) payments.delete(`${id}:${rider}`); reservations.delete(id); return trips.delete(id); },
     },
     groups: {
+      async isMember(groupId, userId) { return (uberGroupMembers.get(groupId) ?? []).some((m) => m.userId === userId); },
       async changePayment(groupId, userId, action, body) {
   const group = uberGroups.get(groupId);
 
@@ -250,6 +252,30 @@ async release(tripId, riderId) {
 
         group.meetingSpot = meetingSpot.trim();
         return { ok: true, group: await this.findById(groupId) };
+      },
+    },
+    groupMessages: {
+      async add(groupId, userId, text) {
+        const m = { id: crypto.randomUUID(), groupId, userId, text, createdAt: new Date().toISOString() };
+        groupMessages.push(m);
+        return { id: m.id, userId, displayName: users.get(userId)?.displayName ?? null, text, createdAt: m.createdAt };
+      },
+      async list(groupId, limit = 100) {
+        return groupMessages.filter((m) => m.groupId === groupId).slice(-limit)
+          .map((m) => ({ id: m.id, userId: m.userId, displayName: users.get(m.userId)?.displayName ?? null, text: m.text, createdAt: m.createdAt }));
+      },
+    },
+    ratings: {
+      async upsert({ raterId, ratedId, contextType, contextId, stars, comment }) {
+        ratings.set(`${raterId}:${ratedId}:${contextType}:${contextId}`, { raterId, ratedId, contextType, contextId, stars, comment, createdAt: new Date().toISOString() });
+      },
+      async listByRater(raterId, contextType, contextId) {
+        return [...ratings.values()].filter((r) => r.raterId === raterId && r.contextType === contextType && r.contextId === contextId);
+      },
+      async summary(userId) {
+        const mine = [...ratings.values()].filter((r) => r.ratedId === userId);
+        const count = mine.length;
+        return { count, average: count ? Math.round((mine.reduce((n, r) => n + r.stars, 0) / count) * 10) / 10 : null };
       },
     },
   };
@@ -437,6 +463,7 @@ async reportFee(tripId, riderId) {
       async delete(id) { return (await pool.query('delete from trips where id=$1', [id])).rowCount > 0; },
     },
     groups: {
+      async isMember(groupId, userId) { return (await pool.query('select 1 from uber_group_members where group_id=$1 and user_id=$2', [groupId, userId])).rowCount > 0; },
       async changePayment(groupId, userId, action, body) {
   const client = await pool.connect();
 
@@ -692,6 +719,35 @@ async reportFee(tripId, riderId) {
         } finally {
           client.release();
         }
+      },
+    },
+    groupMessages: {
+      async add(groupId, userId, text) {
+        const row = (await pool.query('insert into group_messages(group_id, user_id, body) values($1,$2,$3) returning id, created_at', [groupId, userId, text])).rows[0];
+        const u = (await pool.query('select display_name from users where id=$1', [userId])).rows[0];
+        return { id: row.id, userId, displayName: u?.display_name ?? null, text, createdAt: new Date(row.created_at).toISOString() };
+      },
+      async list(groupId, limit = 100) {
+        const rows = (await pool.query(
+          `select * from (select m.id, m.user_id, m.body, m.created_at, u.display_name from group_messages m join users u on u.id=m.user_id
+            where m.group_id=$1 order by m.created_at desc limit $2) t order by created_at asc`, [groupId, limit])).rows;
+        return rows.map((r) => ({ id: r.id, userId: r.user_id, displayName: r.display_name ?? null, text: r.body, createdAt: new Date(r.created_at).toISOString() }));
+      },
+    },
+    ratings: {
+      async upsert({ raterId, ratedId, contextType, contextId, stars, comment }) {
+        await pool.query(
+          `insert into ratings(rater_id, rated_id, context_type, context_id, stars, comment) values($1,$2,$3,$4,$5,$6)
+           on conflict (rater_id, rated_id, context_type, context_id) do update set stars=excluded.stars, comment=excluded.comment`,
+          [raterId, ratedId, contextType, contextId, stars, comment]);
+      },
+      async listByRater(raterId, contextType, contextId) {
+        return (await pool.query('select rated_id, stars, comment from ratings where rater_id=$1 and context_type=$2 and context_id=$3', [raterId, contextType, contextId]))
+          .rows.map((r) => ({ ratedId: r.rated_id, stars: r.stars, comment: r.comment }));
+      },
+      async summary(userId) {
+        const r = (await pool.query('select count(*)::int as n, avg(stars)::float as avg from ratings where rated_id=$1', [userId])).rows[0];
+        return { count: r.n, average: r.n ? Math.round(r.avg * 10) / 10 : null };
       },
     },
   };

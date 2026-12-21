@@ -9,6 +9,7 @@ import { pickupSpotsRouter } from './routes/pickupSpots.js';
 import { safetyRouter } from './routes/safety.js';
 import { driversRouter } from './routes/drivers.js';
 import { trustRouter } from './routes/trust.js';
+import { ratingsRouter } from './routes/ratings.js';
 import { isAllowedOrigin } from './lib/origins.js';
 
 /** A readable message for any error, including Node's AggregateError (empty message, details in .errors). */
@@ -46,6 +47,7 @@ export function createApp(store, deps = {}) {
   app.use('/safety', safetyRouter(store));
   app.use('/drivers', driversRouter(store));
   app.use('/trust', trustRouter(store));
+  app.use('/ratings', ratingsRouter(store));
 
   app.use((err, _req, res, _next) => {
     console.error(err);
