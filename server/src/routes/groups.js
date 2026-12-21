@@ -3,6 +3,18 @@ import { Router } from 'express';
 import { requireUser } from '../lib/auth.js';
 import { validateGroup, GROUP_MESSAGES } from '../lib/groups.js';
 import { venmoLink } from '../lib/groupPayments.js';
+import { publish } from '../lib/events.js';
+import { validateMessage } from '../lib/messages.js';
+
+// Tell the rest of the group something changed: the open group page refreshes and everyone else gets a toast.
+function announce(type, group, actor, extra = {}) {
+  publish(type, {
+    groupId: group.id,
+    userIds: (group.members ?? []).map((m) => m.userId).filter((id) => id !== actor.id),
+    by: actor.displayName || 'Someone',
+    ...extra,
+  });
+}
 
 async function viewGroup(store, group, userId) {
   const { payment, ...rest } = group;
@@ -165,6 +177,8 @@ export function groupsRouter(store) {
       if (!verdict.ok) {
         return sendVerdictError(res, verdict.reason);
       }
+      announce('group_joined', verdict.group, req.user);
+      if (verdict.group.status === 'locked') announce('group_locked', verdict.group, req.user);
 
       res.status(201).json({
         ok: true,
@@ -190,6 +204,7 @@ export function groupsRouter(store) {
       if (!verdict.ok) {
         return sendVerdictError(res, verdict.reason);
       }
+      announce(verdict.group.status === 'cancelled' ? 'group_cancelled' : 'group_left', verdict.group, req.user);
 
       res.json({
         ok: true,
@@ -215,6 +230,7 @@ export function groupsRouter(store) {
       if (!verdict.ok) {
         return sendVerdictError(res, verdict.reason);
       }
+      announce('group_locked', verdict.group, req.user);
 
       res.json({
         ok: true,
@@ -277,6 +293,8 @@ export function groupsRouter(store) {
         req.params.id
       );
 
+      announce('fare_entered', group, req.user);
+
       res.json({
         group: await viewGroup(
           store,
@@ -338,6 +356,28 @@ export function groupsRouter(store) {
     } catch (e) {
       next(e);
     }
+  });
+
+  // Group chat: only members can read or write.
+  r.get('/:id/messages', requireUser(store), async (req, res, next) => {
+    try {
+      if (!(await store.groups.findById(req.params.id))) return res.status(404).json({ error: 'Not found' });
+      if (!(await store.groups.isMember(req.params.id, req.user.id))) return res.status(403).json({ error: GROUP_MESSAGES.not_member });
+      res.json(await store.groupMessages.list(req.params.id));
+    } catch (e) { next(e); }
+  });
+
+  r.post('/:id/messages', requireUser(store), async (req, res, next) => {
+    try {
+      const group = await store.groups.findById(req.params.id);
+      if (!group) return res.status(404).json({ error: 'Not found' });
+      if (!(await store.groups.isMember(req.params.id, req.user.id))) return res.status(403).json({ error: GROUP_MESSAGES.not_member });
+      const checked = validateMessage(req.body?.text);
+      if (!checked.ok) return res.status(400).json({ error: checked.error });
+      const message = await store.groupMessages.add(req.params.id, req.user.id, checked.text);
+      publish('group_message', { groupId: req.params.id, message });
+      res.status(201).json(message);
+    } catch (e) { next(e); }
   });
 
   return r;

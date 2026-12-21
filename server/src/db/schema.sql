@@ -138,3 +138,26 @@ alter table seat_reservations
 add column if not exists payment_status
 text not null default 'unpaid'
 check (payment_status in ('unpaid', 'paid', 'received'));
+
+-- Group chat and ratings
+CREATE TABLE IF NOT EXISTS group_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES uber_groups(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 500),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS group_messages_group_idx ON group_messages (group_id, created_at);
+
+CREATE TABLE IF NOT EXISTS ratings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  rater_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rated_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  context_type TEXT NOT NULL CHECK (context_type IN ('trip', 'group')),
+  context_id UUID NOT NULL,
+  stars INT NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (rater_id <> rated_id),
+  UNIQUE (rater_id, rated_id, context_type, context_id)
+);

@@ -238,4 +238,23 @@ groupPayment: (id, action, riderId) =>
       method: 'PATCH',
       body: { meetingSpot },
     }),
+  // Group chat
+  groupMessages: (id) => call(`/groups/${id}/messages`),
+
+  sendGroupMessage: (id, text) =>
+    call(`/groups/${id}/messages`, {
+      method: 'POST',
+      body: { text },
+    }),
+
+  // Ratings
+  ratingPeople: (type, id) => call(`/ratings/${type}/${id}`),
+
+  rate: (body) =>
+    call('/ratings', {
+      method: 'POST',
+      body,
+    }),
+
+  ratingSummary: (userId) => call(`/ratings/user/${userId}`),
 };

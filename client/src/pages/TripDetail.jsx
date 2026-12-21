@@ -5,6 +5,7 @@ import SafetyPanel from '../components/SafetyPanel.jsx';
 import PickupMap from '../components/PickupMap.jsx';
 import ReportBlock from '../components/ReportBlock.jsx';
 import { onEvent, watchTrip, describeEvent } from '../lib/realtime.js';
+import RatePeople from '../components/RatePeople.jsx';
 
 function strikeNote({ strike, strikes, suspendedUntil }) {
   if (!strike) return 'You gave up your seat.';
@@ -494,6 +495,8 @@ function TripDetailContent({ id, user, onUserChange }) {
           onUserChange={onUserChange}
         />
       )}
+
+      {(mine || trip.joined) && <RatePeople contextType="trip" contextId={trip.id} />}
 
       {(mine || trip.joined) && (
         <ReportBlock

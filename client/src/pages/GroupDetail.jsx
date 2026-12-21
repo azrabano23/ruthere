@@ -2,6 +2,9 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
+import { onEvent, watchGroup, describeEvent } from '../lib/realtime.js';
+import GroupChat from '../components/GroupChat.jsx';
+import RatePeople from '../components/RatePeople.jsx';
 
 function money(cents) {
   return `$${(cents / 100).toFixed(2)}`;
@@ -15,6 +18,7 @@ export default function GroupDetail({ user }) {
   const [fareInput, setFareInput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -34,6 +38,21 @@ export default function GroupDetail({ user }) {
       active = false;
     };
   }, [id]);
+
+  // Live updates: when someone joins, leaves, locks or enters the fare, reload the group.
+  const isMemberNow = !!group?.members?.some((m) => m.userId === user.id);
+  useEffect(() => {
+    if (!isMemberNow) return undefined;
+    const stopWatching = watchGroup(id);
+    const stopListening = onEvent((e) => {
+      if (e.channel === 'reconnected' || (e.channel === 'group' && String(e.groupId) === String(id) && e.type !== 'group_message')) {
+        api.group(id).then((g) => { setGroup(g); setSpotInput(g.meetingSpot); }).catch(() => {});
+        const text = e.channel === 'group' ? describeEvent(e) : null;
+        if (text) setLive(text);
+      }
+    });
+    return () => { stopWatching(); stopListening(); };
+  }, [id, isMemberNow]);
 
   if (error && !group) {
     return <p className="error">{error}</p>;
@@ -120,6 +139,8 @@ export default function GroupDetail({ user }) {
       <h2>
         {group.meetingSpot} → {group.destination}
       </h2>
+
+      {live && <p className="muted" role="status">{live}</p>}
 
       <dl className="facts">
 
@@ -568,6 +589,10 @@ export default function GroupDetail({ user }) {
 
         </section>
       )}
+
+      {isMember && <GroupChat groupId={id} user={user} />}
+
+      {isMember && <RatePeople contextType="group" contextId={id} />}
 
       {isMember && (
         <button
